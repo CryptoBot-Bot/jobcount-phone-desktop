@@ -162,6 +162,25 @@
   // UI show a "Reconnecting…" status.
   let _reconnecting = false;
 
+  // Every connectTwilioDevice() call claims a generation. The Device we
+  // just destroyed keeps emitting for a while — destroy() itself fires
+  // `unregistered`, and late `error` events arrive after teardown — and
+  // its handlers close over the module-level `device`, so they happily
+  // stomped the status of the healthy Device that replaced them. That is
+  // how the pill ended up stuck on a red "Error" (or "Reconnecting") while
+  // calls kept working perfectly. Handlers now bail unless they belong to
+  // the current generation.
+  let _deviceGen = 0;
+
+  // Transient status messages (an error, "Reconnecting…") are worth
+  // showing, but never worth showing forever. setStatus can pin one for a
+  // few seconds; after that reconcileStatus() puts the truth back.
+  let _statusHoldUntil = 0;
+
+  // Upper bound on a single reconnect attempt. Also how long the
+  // "Reconnecting" pill is allowed to stay pinned.
+  const RECONNECT_TIMEOUT_MS = 30000;
+
   // True when launched with JOBCOUNT_ENV=dev (npm run dev). Drives
   // both the DEV ribbon and the behavior of the auto-update UI —
   // dev mode never shows the "Update ready" pill because we're the
@@ -422,10 +441,36 @@
     btnSettings.style.display = (name === "phone" || name === "settings") ? "" : "none";
   }
 
-  function setStatus(kind, text) {
-    // kind: 'gray' | 'yellow' | 'green' | 'red'
+  // kind: 'gray' | 'yellow' | 'green' | 'red'
+  //
+  // holdMs pins this message against reconcileStatus() for that long. Use
+  // it for something the user needs to read ("Token expired — reconnecting…")
+  // and leave it 0 for a plain state change, which reconcile may correct
+  // the moment it disagrees with the SDK.
+  function setStatus(kind, text, holdMs = 0) {
     statusDot.className = "dot dot-" + kind;
     statusText.textContent = text;
+    _statusHoldUntil = holdMs ? Date.now() + holdMs : 0;
+  }
+
+  // The status pill used to be purely event-driven, which meant it had no
+  // way back: `registered` fires once per Device, so any later error or
+  // `unregistered` left the pill red/gray permanently even after the
+  // connection recovered. This derives the pill from what the SDK actually
+  // reports right now, and runs on a timer so the UI can't drift out of
+  // sync with reality no matter which events we missed or saw twice.
+  function reconcileStatus() {
+    if (!config || !config.hasToken) return;   // pairing screen owns the pill
+    if (_reconnecting) return;                 // reconnectDevice owns the pill
+    if (Date.now() < _statusHoldUntil) return; // a pinned message is showing
+
+    switch (device ? device.state : null) {
+      case "registered":   setStatus("green",  "Online");     break;
+      case "registering":  setStatus("yellow", "Connecting"); break;
+      case "unregistered": setStatus("red",    "Offline");    break;
+      case "destroyed":
+      default:             setStatus("red",    "Offline");    break;
+    }
   }
 
   // Track the latest call state so the volume-key handler can route the
@@ -618,10 +663,18 @@ ${bar}\n`
     // Periodic health ping — every 5 minutes. Short, scannable, and
     // useful when the app has been running for hours and you want
     // to confirm everything's still wired up.
+    // Keep the status pill honest. Cheap (one property read), and it is
+    // the only thing that can un-stick the pill after an event we missed
+    // or an event that arrived from a Device we'd already replaced.
+    setInterval(reconcileStatus, 5000);
+
     setInterval(() => {
       logHealth("health", {
         ts: new Date().toISOString().slice(11, 19),
-        twilio: device ? "online" : "offline",
+        // `device ? "online" : "offline"` only proved the object existed —
+        // it read "online" for a destroyed or unregistered Device, which is
+        // exactly the situation you're looking at this log to diagnose.
+        twilio: device ? device.state : "none",
         socket: presenceSocket && presenceSocket.connected ? "connected" : "disconnected",
         call: activeCall ? (activeDirection || "active") : "idle",
         queue: _lastQueueCount >= 0 ? _lastQueueCount : "?",
@@ -939,7 +992,13 @@ ${bar}\n`
       logLevel: _isDevMode ? 2 : 3,
     });
 
+    // Claim a generation for THIS Device. isCurrent() is false for every
+    // handler still bound to a Device we've since destroyed.
+    const myGen = ++_deviceGen;
+    const isCurrent = () => myGen === _deviceGen;
+
     device.on("registered", () => {
+      if (!isCurrent()) return;
       setStatus("green", "Online");
       _reconnecting = false;
       // Suppress Twilio's built-in ring sound — we play our own ringtone
@@ -950,6 +1009,12 @@ ${bar}\n`
     });
     device.on("error", (err) => {
       const code = err?.code ?? err?.twilioError?.code;
+      if (!isCurrent()) {
+        // A dying Device's parting shot. Log it so it's not invisible, but
+        // it must not touch the UI — the live Device is fine.
+        console.warn("Twilio error from a replaced device (ignored):", code);
+        return;
+      }
       console.error("Twilio error:", code, err);
       // Twilio error codes that mean "your token is invalid" — these are
       // unrecoverable without a fresh token, so tear the Device down
@@ -961,23 +1026,44 @@ ${bar}\n`
       //   31205 — expired access token (SDK variant)
       //   31207 — expired JWT grant
       if ([20101, 20104, 31204, 31205, 31207].includes(Number(code))) {
-        setStatus("red", "Token expired — reconnecting…");
+        setStatus("red", "Token expired — reconnecting…", 15000);
         callMeta.textContent = "Reconnecting to Twilio…";
         reconnectDevice().catch((e) => {
           console.error("reconnect failed:", e);
-          setStatus("red", "Offline — tap Reconnect");
+          setStatus("red", "Offline — tap Reconnect", 60000);
           callMeta.textContent = "Automatic reconnect failed. Press Reconnect.";
           showReconnectButton(true);
         });
         return;
       }
-      setStatus("red", "Error");
+      // Most Voice SDK errors are transient (a media hiccup, one failed
+      // signaling round-trip) and the Device carries on registered. Show
+      // the error, then let reconcileStatus put the real state back rather
+      // than leaving the pill red for the rest of the session.
+      setStatus("red", "Error", 10000);
       callMeta.textContent = String(err?.message || err);
     });
-    device.on("unregistered", () => setStatus("gray", "Offline"));
-    device.on("tokenWillExpire", () => refreshDeviceToken().catch(() => {}));
+    device.on("unregistered", () => {
+      if (!isCurrent()) return;
+      // Our own device.destroy() inside reconnectDevice() fires this on the
+      // way out. Reporting "Offline" mid-teardown made the pill flash gray
+      // in the middle of a reconnect it was already narrating.
+      if (_reconnecting) return;
+      setStatus("gray", "Offline");
+    });
+    device.on("tokenWillExpire", () => {
+      if (!isCurrent()) return;
+      refreshDeviceToken().catch(() => {});
+    });
 
     device.on("incoming", (call) => {
+      // A replaced Device must never answer for us — it would ring the UI
+      // for a call the live Device knows nothing about.
+      if (!isCurrent()) {
+        console.warn("[incoming] ignoring call on a replaced device");
+        try { call.reject(); } catch {}
+        return;
+      }
       activeCall = call;
       activeDirection = "incoming";
 
@@ -1164,6 +1250,11 @@ ${bar}\n`
           // Re-sync the toggle: if presence mode was changed server-side
           // (e.g. from another window) while we were disconnected, catch up.
           restorePresenceMode();
+          // Re-assert busy too. The server clears busy when our socket
+          // drops, so a blip mid-call left us marked free — and
+          // live-reception would then ring this device on top of the
+          // conversation already in progress.
+          reportBusyState(!!activeCall);
         }
       });
       presenceSocket.on("disconnect", (reason) => {
@@ -1229,7 +1320,7 @@ ${bar}\n`
   async function reconnectDevice() {
     if (_reconnecting) return;
     _reconnecting = true;
-    setStatus("yellow", "Reconnecting");
+    setStatus("yellow", "Reconnecting", RECONNECT_TIMEOUT_MS);
     showReconnectButton(false);
 
     try {
@@ -1238,12 +1329,28 @@ ${bar}\n`
         try { device.destroy(); } catch {}
         device = null;
       }
-      await connectTwilioDevice();
+      // device.register() can sit there indefinitely on a half-open
+      // network — no rejection, no resolution. That used to strand
+      // _reconnecting at true forever, which pinned the pill on
+      // "Reconnecting", hid the Reconnect button, and made every later
+      // recovery attempt return at the guard above. Racing a timeout means
+      // a stuck attempt always ends, and always ends recoverably.
+      await Promise.race([
+        connectTwilioDevice(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Reconnect timed out")), RECONNECT_TIMEOUT_MS)),
+      ]);
       console.log("[reconnect] device re-registered OK");
     } catch (e) {
       console.error("[reconnect] failed:", e);
-      _reconnecting = false;
+      showReconnectButton(true);
       throw e;
+    } finally {
+      // ALWAYS clear the latch. It used to be cleared only by the
+      // `registered` event (or the catch), so any path that finished
+      // without that event deadlocked reconnection for the whole session.
+      _reconnecting = false;
+      reconcileStatus();
     }
   }
 
