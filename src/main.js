@@ -9,8 +9,16 @@
 //   4. Provide a system-tray icon so closing the window doesn't close the
 //      app — a phone should always be reachable even when minimized.
 //   5. Request microphone permission for the embedded WebRTC voice SDK.
+//   6. Messages: the shop's web Messages in a view of their own beside the
+//      phone (src/messages/controller.js), the notice of a new text, and the
+//      unread count on the taskbar and the tray.
 
-const { app, BrowserWindow, ipcMain, safeStorage, Tray, Menu, nativeImage, shell, dialog, session, net, powerMonitor, clipboard, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage, Tray, Menu, nativeImage, session, powerMonitor, clipboard, globalShortcut, screen, Notification } = require("electron");
+const { createMessages, textMenu, openOutside } = require("./messages/controller");
+
+// The name Windows files our notices and our taskbar button under: the one the
+// installer gives the shortcut (package.json build.appId).
+if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId("com.jobcount.phone");
 // Auto-updater pulls new versions from GitHub Releases. Loaded lazily
 // so a missing dep (when running from source during dev) doesn't crash
 // the app on startup — we only need it in packaged builds.
@@ -91,6 +99,67 @@ let transcriptWindow = null;   // Only one live-transcript window at a time.
 let tray = null;
 let isQuitting = false;
 
+// Where the window opens: as it was left. A PC that comes from a version that
+// was a phone alone (420 px, only a position saved) gets the wide window, phone
+// and Messages side by side, starting from where its phone stood. Always inside
+// a screen that is really there: a second monitor may have been unplugged.
+const WIDE = { width: 1280, height: 840 };
+const PHONE_ONLY = 420;
+function firstBounds() {
+  const cfg = loadConfig();
+  const saved = cfg.windowBounds || { ...(cfg.windowPos || { x: 0, y: 0 }), ...WIDE };
+  const n = (v, d) => (Number.isFinite(v) ? Math.round(v) : d);
+  const want = { x: n(saved.x, 0), y: n(saved.y, 0), width: n(saved.width, WIDE.width), height: n(saved.height, WIDE.height) };
+  return { bounds: insideScreen(want), maximized: !!cfg.windowMaximized };
+}
+function insideScreen(b) {
+  const { workArea: a } = screen.getDisplayMatching(b);
+  const width = Math.min(Math.max(b.width, 380), a.width);
+  const height = Math.min(Math.max(b.height, 600), a.height);
+  // Windows gives a window an unseen 7-8 px edge: up to that much outside is "at the edge".
+  const x = Math.min(Math.max(b.x, a.x - 8), a.x + a.width - width + 8);
+  const y = Math.min(Math.max(b.y, a.y), a.y + a.height - height + 8);
+  return { x, y, width, height };
+}
+
+// ── Messages ──────────────────────────────────────────────────────────
+const messages = createMessages({
+  getWindow: () => mainWindow,
+  getConfig: loadConfig,
+  tellShell: (event) => {
+    if (event.type === "state" || event.type === "unread") showUnread(event.count ?? event.unread ?? 0);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("messages:event", event);
+  },
+});
+
+// Unread texts on the tray icon and in its words; the number on the taskbar
+// button is drawn by the window's page (messages:badge).
+let _unreadShown = 0;
+function showUnread(count) {
+  if (count === _unreadShown) return;
+  _unreadShown = count;
+  if (tray && !tray.isDestroyed()) {
+    const picture = trayImage(count > 0);
+    if (picture) tray.setImage(picture);
+    tray.setToolTip(count ? `JobCount Phone: ${count} unread` : "JobCount Phone");
+  }
+  if (!count) setBadge(null);
+}
+function setBadge(dataUrl, words = "") {
+  if (!mainWindow || mainWindow.isDestroyed() || process.platform !== "win32") return;
+  const ok = typeof dataUrl === "string" && dataUrl.length < 40000 && dataUrl.startsWith("data:image/png;base64,");
+  mainWindow.setOverlayIcon(ok ? nativeImage.createFromDataURL(dataUrl) : null, words);
+}
+
+function trayImage(unread) {
+  // Drawn by scripts/build-icons.js, with a second size beside each for a screen at 200%.
+  for (const f of [unread ? "tray-unread.png" : "tray.png", process.platform === "win32" ? "icon.ico" : "icon.png"]) {
+    const file = path.join(__dirname, "..", "assets", f);
+    if (fs.existsSync(file)) return nativeImage.createFromPath(file);
+  }
+  return null;
+}
+
 function createMainWindow() {
   if (mainWindow) {
     mainWindow.show();
@@ -98,16 +167,7 @@ function createMainWindow() {
     return;
   }
 
-  // Window position: persist last-known coordinates between launches so
-  // the user's manual placement survives. First launch lands in the
-  // top-left of the primary display per the user's request — neat,
-  // predictable starting point that doesn't fight with other apps.
-  const savedPos = (() => {
-    const cfg = loadConfig();
-    return cfg.windowPos && Number.isFinite(cfg.windowPos.x) && Number.isFinite(cfg.windowPos.y)
-      ? cfg.windowPos
-      : { x: 0, y: 0 };
-  })();
+  const { bounds, maximized } = firstBounds();
 
   // Pick the platform-appropriate icon. On Windows electron-builder
   // bakes the .ico into the .exe and BrowserWindow gets it implicitly,
@@ -120,13 +180,10 @@ function createMainWindow() {
   })();
 
   mainWindow = new BrowserWindow({
-    width: 420,
-    height: 720,
-    x: savedPos.x,
-    y: savedPos.y,
+    ...bounds,
     minWidth: 380,
     minHeight: 600,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#EFEAF2",
     title: "JobCount Phone",
     autoHideMenuBar: true,
     icon: windowIcon,
@@ -138,22 +195,27 @@ function createMainWindow() {
     },
   });
 
-  // Persist window position on move so next launch opens where the
-  // user left it. Debounce to avoid hammering disk during drags.
+  if (maximized) mainWindow.maximize();
+
+  // Persist where the window is and how big, so the next launch opens the
+  // same. Debounced to avoid hammering disk during drags.
   let _moveTimer = null;
-  const persistPos = () => {
-    if (_moveTimer) clearTimeout(_moveTimer);
+  const persistBounds = () => {
+    clearTimeout(_moveTimer);
     _moveTimer = setTimeout(() => {
-      try {
-        const [x, y] = mainWindow.getPosition();
-        const cfg = loadConfig();
-        cfg.windowPos = { x, y };
-        saveConfig(cfg);
-      } catch (e) { /* noop */ }
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+      const cfg = loadConfig();
+      cfg.windowBounds = mainWindow.getNormalBounds();
+      cfg.windowMaximized = mainWindow.isMaximized();
+      saveConfig(cfg);
     }, 400);
   };
-  mainWindow.on("move", persistPos);
-  mainWindow.on("moved", persistPos);
+  for (const ev of ["move", "resize", "maximize", "unmaximize"]) mainWindow.on(ev, persistBounds);
+
+  // Whether someone is looking at Messages changes with every one of these.
+  for (const ev of ["focus", "blur", "show", "hide", "minimize", "restore"]) mainWindow.on(ev, () => messages.look());
+
+  mainWindow.webContents.on("context-menu", (_e, p) => { if (p.isEditable || p.selectionText) textMenu(mainWindow.webContents, p); });
 
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
 
@@ -166,7 +228,7 @@ function createMainWindow() {
 
   // Open external links in the user's browser, not a new Electron window.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    openOutside(url);
     return { action: "deny" };
   });
 
@@ -180,21 +242,7 @@ function createMainWindow() {
 }
 
 function createTray() {
-  // Use the same icon we ship for the window — Electron auto-resizes
-  // for the tray (16×16 / 32×32 on hi-DPI). Falls back gracefully if
-  // the raster isn't generated yet (first dev run, e.g.).
-  const candidates = [
-    path.join(__dirname, "..", "assets", "tray-icon.png"),
-    path.join(__dirname, "..", "assets",
-      process.platform === "win32" ? "icon.ico" : "icon.png"),
-  ];
-  let image = null;
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) { image = nativeImage.createFromPath(p); break; }
-    } catch {}
-  }
-  if (!image) image = nativeImage.createEmpty();
+  const image = trayImage(false) || nativeImage.createEmpty();
 
   tray = new Tray(image);
   tray.setToolTip("JobCount Phone");
@@ -207,10 +255,20 @@ function createTray() {
 }
 
 // ── IPC bridge ───────────────────────────────────────────────────────
+// Since Messages came in, a page of the web lives in this app too. Everything
+// below hands out the device key, the settings or the window itself, so it
+// answers our own windows only (their pages are files of this app).
+function handle(channel, fn) {
+  ipcMain.handle(channel, (evt, ...args) => {
+    if (!/^file:/i.test(evt.senderFrame?.url || "")) throw new Error("Not available here");
+    return fn(evt, ...args);
+  });
+}
+
 // Keep the surface area small and typed. Renderer never touches disk or
 // the OS keychain directly.
 
-ipcMain.handle("config:get", () => {
+handle("config:get", () => {
   const cfg = loadConfig();
   return {
     serverUrl: cfg.serverUrl || "",
@@ -227,12 +285,12 @@ ipcMain.handle("config:get", () => {
 // reliably reaches ngrok when Node's https is blocked by AV/proxy layers.
 // Safe to expose within our own process tree; the token only grants
 // access to this shop and can be revoked from JobCount at any time.
-ipcMain.handle("config:device-token", () => {
+handle("config:device-token", () => {
   const cfg = loadConfig();
   return cfg.deviceToken || "";
 });
 
-ipcMain.handle("config:save-pairing", (_evt, payload) => {
+handle("config:save-pairing", (_evt, payload) => {
   const cfg = loadConfig();
   const next = {
     ...cfg,
@@ -246,7 +304,7 @@ ipcMain.handle("config:save-pairing", (_evt, payload) => {
   return saveConfig(next);
 });
 
-ipcMain.handle("config:set-label", (_evt, label) => {
+handle("config:set-label", (_evt, label) => {
   const cfg = loadConfig();
   cfg.label = String(label || "").slice(0, 60);
   return saveConfig(cfg);
@@ -256,19 +314,69 @@ ipcMain.handle("config:set-label", (_evt, label) => {
 // Stored under cfg.prefs so we never collide with the pairing payload.
 // Renderer merges by calling save-prefs with only the keys it wants to
 // change; existing keys survive.
-ipcMain.handle("config:get-prefs", () => {
+handle("config:get-prefs", () => {
   const cfg = loadConfig();
   return cfg.prefs || {};
 });
-ipcMain.handle("config:save-prefs", (_evt, partial) => {
+handle("config:save-prefs", (_evt, partial) => {
   const cfg = loadConfig();
   cfg.prefs = { ...(cfg.prefs || {}), ...(partial || {}) };
-  return saveConfig(cfg);
+  const saved = saveConfig(cfg);
+  if (partial && "askFirst" in partial) messages.askFirst();
+  return saved;
 });
 
-ipcMain.handle("config:clear", () => {
+handle("config:clear", async () => {
+  // The window keeps its place; everything of the shop goes, its Messages too.
+  const { windowBounds, windowMaximized } = loadConfig();
   clearConfig();
+  if (windowBounds) saveConfig({ windowBounds, windowMaximized });
+  await messages.forget();
   return true;
+});
+
+// ─── Messages ────────────────────────────────────────────────────────
+handle("messages:start", () => { messages.start(); });
+handle("messages:area", (_evt, area) => messages.setArea(area || {}, mainWindow ? mainWindow.webContents.getZoomFactor() : 1));
+handle("messages:go", (_evt, hash) => messages.go(String(hash || "")));
+handle("messages:reload", () => messages.reload());
+handle("messages:switch-account", () => messages.switchAccount());
+handle("messages:badge", (_evt, { picture, words } = {}) => setBadge(picture, String(words || "")));
+
+// A customer wrote. Said in the corner of the screen unless their conversation
+// is what the person is looking at, and only on a PC where somebody is signed
+// in to Messages: the words of a text are not for a phone alone.
+let _notice = null;
+handle("messages:notice", (_evt, { title, body, hash, phone } = {}) => {
+  const { phase, thread } = messages.state();
+  if (phase !== "ready" || !Notification.isSupported()) return false;
+  const last10 = (v) => String(v || "").replace(/\D/g, "").slice(-10);
+  const inFront = mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused();
+  if (inFront && thread && phone && last10(thread.phone) === last10(phone)) return false;
+  _notice = new Notification({ title: String(title || "New text").slice(0, 80), body: String(body || "").slice(0, 200), silent: !!(_callActive) });
+  _notice.on("click", () => {
+    createMainWindow();
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    messages.go(String(hash || "#messages"));
+    mainWindow.webContents.send("messages:event", { type: "show" });
+  });
+  _notice.show();
+  return true;
+});
+
+// The phone alone (a narrow window), or phone and Messages side by side.
+handle("window:phone-only", (_evt, on) => {
+  if (!mainWindow) return;
+  const cfg = loadConfig();
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  const now = mainWindow.getBounds();
+  if (on) {
+    cfg.wideWidth = now.width;
+    saveConfig(cfg);
+    mainWindow.setBounds({ ...now, width: PHONE_ONLY });
+  } else {
+    mainWindow.setBounds(insideScreen({ ...now, width: Math.max(980, Number(cfg.wideWidth) || WIDE.width) }));
+  }
 });
 
 // Fetch raw bytes from a URL via Node's https/http stack and hand them
@@ -323,7 +431,7 @@ function httpFetchBytes(url, { timeoutMs = 30000, headers = {} } = {}) {
   });
 }
 
-ipcMain.handle("api:fetch-bytes", async (_evt, { url } = {}) => {
+handle("api:fetch-bytes", async (_evt, { url } = {}) => {
   return httpFetchBytes(String(url || ""));
 });
 
@@ -397,7 +505,7 @@ function httpJson(url, { method = "GET", body, headers = {}, timeoutMs = 20000 }
   });
 }
 
-ipcMain.handle("api:request", async (_evt, { method, path: urlPath, body, authenticated }) => {
+handle("api:request", async (_evt, { method, path: urlPath, body, authenticated }) => {
   const cfg = loadConfig();
   const baseUrl = (cfg.serverUrl || "").replace(/\/+$/, "");
   if (!baseUrl) throw new Error("Server URL not configured");
@@ -408,7 +516,7 @@ ipcMain.handle("api:request", async (_evt, { method, path: urlPath, body, authen
   return httpJson(baseUrl + urlPath, { method: method || "GET", body, headers });
 });
 
-ipcMain.handle("api:voice-token", async () => {
+handle("api:voice-token", async () => {
   const cfg = loadConfig();
   const baseUrl = (cfg.serverUrl || "").replace(/\/+$/, "");
   if (!baseUrl || !cfg.deviceToken) throw new Error("Not paired");
@@ -424,7 +532,7 @@ ipcMain.handle("api:voice-token", async () => {
 // Pairing redeem — runs from the MAIN process so it's not subject to
 // CORS from the file:// renderer origin. Uses Electron's net.fetch so
 // ngrok-style HTTPS endpoints work reliably.
-ipcMain.handle("api:pair-redeem", async (_evt, { serverUrl, body } = {}) => {
+handle("api:pair-redeem", async (_evt, { serverUrl, body } = {}) => {
   const base = String(serverUrl || "").replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(base)) {
     return { ok: false, status: 0, data: { error: "Invalid server URL" } };
@@ -432,7 +540,7 @@ ipcMain.handle("api:pair-redeem", async (_evt, { serverUrl, body } = {}) => {
   return httpJson(`${base}/phone-pair/redeem`, { method: "POST", body: body || {} });
 });
 
-ipcMain.handle("system:info", () => ({
+handle("system:info", () => ({
   hostname: os.hostname(),
   platform: process.platform,
   appVersion: app.getVersion(),
@@ -481,7 +589,9 @@ function setVolumeKeysActive(active) {
     _volumeKeysRegistered = false;
   }
 }
-ipcMain.handle("phone:set-call-active", (_evt, active) => {
+let _callActive = false;
+handle("phone:set-call-active", (_evt, active) => {
+  _callActive = !!active;
   setVolumeKeysActive(!!active);
   return { ok: true };
 });
@@ -491,7 +601,7 @@ app.on("will-quit", () => {
   try { globalShortcut.unregisterAll(); } catch {}
 });
 
-ipcMain.handle("window:minimize-to-tray", () => {
+handle("window:minimize-to-tray", () => {
   if (mainWindow) mainWindow.hide();
 });
 
@@ -499,7 +609,7 @@ ipcMain.handle("window:minimize-to-tray", () => {
 // loads a different HTML entry (src/group/index.html) and is dismissible —
 // closing it ends the agent's participation in the group (the renderer
 // calls the /leave endpoint first and only then window.close()s).
-ipcMain.handle("window:group-open", (_evt, payload) => {
+handle("window:group-open", (_evt, payload) => {
   const { groupName } = payload || {};
   if (!groupName) throw new Error("groupName required");
 
@@ -514,7 +624,7 @@ ipcMain.handle("window:group-open", (_evt, payload) => {
     height: 760,
     minWidth: 380,
     minHeight: 560,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#EFEAF2",
     title: "JobCount Phone — Group",
     autoHideMenuBar: true,
     parent: mainWindow || undefined,
@@ -536,7 +646,7 @@ ipcMain.handle("window:group-open", (_evt, payload) => {
   return { ok: true };
 });
 
-ipcMain.handle("window:group-close", () => {
+handle("window:group-close", () => {
   if (groupWindow && !groupWindow.isDestroyed()) {
     groupWindow.close();
   }
@@ -547,7 +657,7 @@ ipcMain.handle("window:group-close", () => {
 // shape as the group window (separate BrowserWindow, own /phone-live
 // socket subscription) so it works while the main softphone window is
 // minimized to the tray.
-ipcMain.handle("window:transcript-open", (_evt, payload = {}) => {
+handle("window:transcript-open", (_evt, payload = {}) => {
   if (transcriptWindow && !transcriptWindow.isDestroyed()) {
     transcriptWindow.show();
     transcriptWindow.focus();
@@ -559,7 +669,7 @@ ipcMain.handle("window:transcript-open", (_evt, payload = {}) => {
     height: 640,
     minWidth: 380,
     minHeight: 420,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#EFEAF2",
     title: "JobCount Phone — Transcript",
     autoHideMenuBar: true,
     parent: mainWindow || undefined,
@@ -592,7 +702,7 @@ ipcMain.handle("window:transcript-open", (_evt, payload = {}) => {
   return { ok: true };
 });
 
-ipcMain.handle("window:transcript-close", () => {
+handle("window:transcript-close", () => {
   if (transcriptWindow && !transcriptWindow.isDestroyed()) {
     transcriptWindow.close();
   }
@@ -600,7 +710,7 @@ ipcMain.handle("window:transcript-close", () => {
 
 // Lets the main renderer notify the transcript window of call-level
 // state changes (call ended → window auto-closes).
-ipcMain.handle("window:transcript-notify", (_evt, payload = {}) => {
+handle("window:transcript-notify", (_evt, payload = {}) => {
   if (transcriptWindow && !transcriptWindow.isDestroyed()) {
     transcriptWindow.webContents.send("transcript:host-event", payload);
   }
@@ -609,7 +719,7 @@ ipcMain.handle("window:transcript-notify", (_evt, payload = {}) => {
 // Grab the user's attention on an incoming call. Flashes the taskbar
 // icon and shows the window if it was hidden. Doesn't steal focus —
 // that would be hostile — just makes sure they notice.
-ipcMain.handle("window:alert-incoming", () => {
+handle("window:alert-incoming", () => {
   if (!mainWindow) return;
   try {
     if (!mainWindow.isVisible()) mainWindow.show();
@@ -628,7 +738,7 @@ ipcMain.handle("window:alert-incoming", () => {
   }
 });
 
-ipcMain.handle("app:quit", () => {
+handle("app:quit", () => {
   isQuitting = true;
   app.quit();
 });
@@ -694,7 +804,7 @@ function initAutoUpdater() {
   // app:check-for-updates IPC handler below).
 }
 
-ipcMain.handle("app:check-for-updates", async () => {
+handle("app:check-for-updates", async () => {
   if (!autoUpdater) return { ok: false, error: "Updater unavailable in dev" };
   try {
     const result = await autoUpdater.checkForUpdates();
@@ -708,7 +818,7 @@ ipcMain.handle("app:check-for-updates", async () => {
   }
 });
 
-ipcMain.handle("app:install-update-now", () => {
+handle("app:install-update-now", () => {
   if (!autoUpdater) return { ok: false, error: "Updater unavailable" };
   try {
     // quitAndInstall() closes the app and relaunches after the installer.
@@ -719,7 +829,7 @@ ipcMain.handle("app:install-update-now", () => {
   }
 });
 
-ipcMain.handle("app:get-update-state", () => ({
+handle("app:get-update-state", () => ({
   version: app.getVersion(),
   last: _updaterLastEvent,
 }));
@@ -729,7 +839,7 @@ ipcMain.handle("app:get-update-state", () => ({
 // Clipboard API permission request is granted — main-process
 // clipboard.writeText() works unconditionally and is the recommended
 // path in Electron for user-initiated copies.
-ipcMain.handle("app:clipboard-write", (_evt, text) => {
+handle("app:clipboard-write", (_evt, text) => {
   try {
     clipboard.writeText(String(text || ""));
     return { ok: true };
@@ -825,7 +935,7 @@ function _runStep(jobId, label, command, args, opts = {}) {
   });
 }
 
-ipcMain.handle("app:publish-update", async (_evt, payload) => {
+handle("app:publish-update", async (_evt, payload) => {
   if (!_isDevMode()) {
     return { ok: false, error: "Publish Update is only available in dev mode" };
   }
@@ -882,7 +992,7 @@ ipcMain.handle("app:publish-update", async (_evt, payload) => {
 // Quick check whether the dev environment is in a state where a
 // publish would even succeed (clean working tree, has git remote,
 // etc.). Renderer hits this on tab open to show readiness/blockers.
-ipcMain.handle("app:publish-readiness", async () => {
+handle("app:publish-readiness", async () => {
   if (!_isDevMode()) {
     return { ready: false, isDev: false, reasons: ["Not in dev mode"] };
   }
@@ -912,9 +1022,50 @@ ipcMain.handle("app:publish-readiness", async () => {
   return { ready: reasons.length === 0, isDev: true, currentVersion, reasons };
 });
 
+// ── The menu ───────────────────────────────────────────────────────
+// Hidden, as before; its keys work. The ready-made one had Ctrl+R reload the
+// WINDOW, which is the phone: a habit from the browser would drop a live call.
+// Here Ctrl+R and F5 reload Messages, and the phone goes on.
+function createMenu() {
+  let zoom = Math.min(1.6, Math.max(0.8, Number((loadConfig().prefs || {}).zoom) || 1));
+  const setZoom = (z) => {
+    zoom = Math.min(1.6, Math.max(0.8, Math.round(z * 10) / 10));
+    if (mainWindow) mainWindow.webContents.setZoomFactor(zoom);
+    messages.setZoom(zoom);
+    const cfg = loadConfig();
+    cfg.prefs = { ...(cfg.prefs || {}), zoom };
+    saveConfig(cfg);
+  };
+  const reload = () => messages.reload();
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { label: "Reload Messages", accelerator: "CmdOrCtrl+R", click: reload },
+        { label: "Reload Messages", accelerator: "F5", visible: false, acceleratorWorksWhenHidden: true, click: reload },
+        { type: "separator" },
+        { label: "Bigger", accelerator: "CmdOrCtrl+=", click: () => setZoom(zoom + 0.1) },
+        { label: "Bigger", accelerator: "CmdOrCtrl+Plus", visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom(zoom + 0.1) },
+        { label: "Smaller", accelerator: "CmdOrCtrl+-", click: () => setZoom(zoom - 0.1) },
+        { label: "Actual size", accelerator: "CmdOrCtrl+0", click: () => setZoom(1) },
+        { type: "separator" },
+        { label: "Developer tools: phone", accelerator: "CmdOrCtrl+Shift+I", click: () => mainWindow && mainWindow.webContents.openDevTools({ mode: "detach" }) },
+        { label: "Developer tools: Messages", accelerator: "CmdOrCtrl+Shift+M", click: () => messages.openDevTools() },
+      ],
+    },
+  ]));
+  return { zoom: () => zoom };
+}
+
 app.whenReady().then(() => {
+  const menu = createMenu();
   createTray();
   createMainWindow();
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (menu.zoom() !== 1) mainWindow.webContents.setZoomFactor(menu.zoom());
+  });
   initAutoUpdater();
 
   app.on("activate", () => {
