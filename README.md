@@ -1,9 +1,19 @@
 # JobCount Phone
 
-Desktop softphone that turns any PC (Windows / Mac / Linux) into a phone
-endpoint for a JobCount Automotive shop. Run it on as many machines as
-you want — front desk, service writer, bay tablet, manager's office —
-and every inbound call rings them all in parallel.
+The shop's phone and its Messages in one window, on any PC (Windows / Mac /
+Linux) of a JobCount Automotive shop. Run it on as many machines as you
+want — front desk, service writer, bay tablet, manager's office — and every
+inbound call rings them all in parallel.
+
+**Messages** are the shop's own web Messages inside the app: texts, Yelp,
+Instagram, bookings, quotes. Sign in there with the account you open JobCount
+with in the browser. A new text shows a notice in the corner of the screen and
+a number on the taskbar; Call in a conversation calls from this phone; the
+message button on a call or a contact opens their conversation.
+
+**Phone only / Phone and Messages**: the button at the top of the phone makes
+the window small (one thing at a time, tabs at the bottom) or wide (both side
+by side).
 
 ---
 
@@ -47,6 +57,16 @@ Workflow:
 4. In your browser, open the dev JobCount → Phone page → Pair → Copy.
 5. Paste into the desktop app. Done.
 
+### Without a shop: the demo
+
+```powershell
+npm run show           # the app on a made-up shop, pretended calls (menu "Demo")
+npm run check          # goes through the app by itself: calls, texts, sign-in, window
+```
+
+Needs the `jobcount` repo beside this one and a local MongoDB. Nothing is sent
+or called, and the JobCount Phone installed on the same PC is not touched.
+
 ### Production deployment
 
 ```powershell
@@ -60,7 +80,7 @@ your production JobCount URL and calls start flowing.
 
 ### Switching a device between dev and prod
 
-Click **Settings** (gear icon in the top bar) → **Unpair this device**.
+Open **Settings** → **Unpair this PC**.
 Then pair again using the target environment's pairing info. Token is
 cleared and a fresh one is minted against the new server.
 
@@ -85,11 +105,14 @@ cleared and a fresh one is minted against the new server.
 ```
 
 - **main.js** owns the device token (stored encrypted in OS keychain via
-  `safeStorage`), the system tray, and every network request. No HTTP
-  comes from the renderer — avoids CORS on `file://` origin.
+  `safeStorage`), the window, the menu and the system tray.
 - **preload.js** exposes a tiny typed bridge (`window.jobcountPhone`).
 - **renderer/app.js** is the softphone state machine. Twilio Voice SDK
-  runs here alongside the call UI.
+  runs here alongside the call UI. **renderer/shell.js** is what stands
+  around it: the tabs, Messages beside the phone, notices, unread counts.
+- **messages/** shows the shop's web Messages in a view of their own, with a
+  browser profile of their own; `controller.js` says what the page may do.
+- **shared/look.css** holds every colour and letter.
 
 ---
 
@@ -107,13 +130,13 @@ URL may have changed; press **Sync** in JobCount's phone console, then
 re-pair.
 
 ### USB phone / headset not heard
-Open **Settings** (gear icon) → pick the right microphone and speaker
+Open **Settings** → pick the right microphone and speaker
 from the dropdowns. Yealink, Jabra, Plantronics USB phones all show up as
 normal audio devices.
 
 ### Token expired / device revoked
-The app will show "Offline" in the top bar. Click **Settings → Unpair**
-and repair. (A manager may have revoked this device from the JobCount UI.)
+The app will show "Offline" at the top. Open **Settings → Unpair this PC**
+and pair again. (A manager may have revoked this device from the JobCount UI.)
 
 ---
 
@@ -122,6 +145,4 @@ and repair. (A manager may have revoked this device from the JobCount UI.)
 - Windows binary signing: unsigned EXEs show a SmartScreen warning on
   first run. Grab a code-signing cert (~$100/yr) and add `certificateFile`
   + `certificatePassword` to the `win` block in `package.json`.
-- App icon: drop `icon.ico` / `icon.icns` / `icon.png` in `assets/` before
-  building. Until then, the OS default icon is used. See
-  `assets/README-ICONS.md` for ImageMagick commands.
+- App icon: drawn by `npm run draw-icon`; see `assets/README-ICONS.md`.
