@@ -1,0 +1,123 @@
+/* src/shared/look.css
+ *
+ * The app's look, in one place, for its three windows: the phone, the group call, the transcript. It is the phone
+ * app's (jobcount-phone-mobile src/look.ts, the Eagle tone Dmytro chose on 2026-12-23): a shop's signs - slabs of
+ * ink, one strong colour that means "press" and "here", square and big, letters of Barlow (drawn after road signs and
+ * number plates). The colours are JobCount's own: the indigo, plum, magenta and mint of its eagle and bear.
+ *
+ *   ink      the slabs: the tabs, a pressed choice, the head of a chat
+ *   accent   what is pressed
+ *   spark    the mint: on the line, online, answer
+ *
+ * A sheet names a variable, never a colour. The same values for code are in look.js.
+ */
+@font-face { font-family: "Barlow"; font-weight: 400 500; src: url("../../assets/fonts/Barlow_500Medium.ttf"); }
+@font-face { font-family: "Barlow"; font-weight: 600; src: url("../../assets/fonts/Barlow_600SemiBold.ttf"); }
+@font-face { font-family: "Barlow"; font-weight: 700 900; src: url("../../assets/fonts/Barlow_700Bold.ttf"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 400 600; src: url("../../assets/fonts/BarlowCondensed_600SemiBold.ttf"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700 900; src: url("../../assets/fonts/BarlowCondensed_700Bold.ttf"); }
+
+:root {
+  --bg: #EFEAF2;
+  --panel: #FFFFFF;
+  --inset: #E2DAE8;
+  --text: #25204A;
+  --muted: #615A7C;
+  --soft: #857D9D;
+  --line: #DFD7E6;
+  --rule: #30396D;
+  --stripe: linear-gradient(90deg, #30396D 0%, #704A8B 38%, #AA56A4 66%, #4E8F98 88%, #8FD8CC 100%);
+  --ink: #30396D;
+  --on-ink: #FFFFFF;
+  --ink-muted: #BBC1E4;
+  --ink-accent: #F0B9EA;
+  --accent: #8D4C9B;
+  --on-accent: #FFFFFF;
+  --slab: linear-gradient(100deg, #704A8B 0%, #A34F9E 100%);
+  --link: #7A3F8C;
+  --tint: #F2E2F2;
+  --spark: #8FD8CC;
+  --on-spark: #1F2650;
+  --danger: #C0264E;
+  --danger-tint: #FAE1E8;
+  --hang: #D92C54;
+  --warn: #8A4B00;
+  --warn-tint: #FDEBCF;
+  --call-bg: linear-gradient(165deg, #30396D 0%, #45386F 50%, #5E3470 100%);
+  --dim: rgba(255, 255, 255, .15);
+  --dim-over: rgba(255, 255, 255, .26);
+  --facets: url("../../assets/facets.png");
+  --text-font: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --big-font: "Barlow Condensed", "Barlow", sans-serif;
+  --r: 6px;
+}
+
+[hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  font: 500 15px/1.4 var(--text-font);
+  color: var(--text); background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+input, textarea, select { user-select: text; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; padding: 0; }
+button:disabled { cursor: default; }
+:focus { outline: none; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #C9BFD4; border-radius: 5px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ── buttons ── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 18px; border-radius: var(--r);
+  font: 700 20px/1 var(--big-font); text-transform: uppercase; letter-spacing: .3px;
+  background: var(--accent); color: var(--on-accent);
+  transition: filter .12s, background .12s;
+}
+.btn:hover:not(:disabled) { filter: brightness(1.12); }
+.btn:active:not(:disabled) { filter: brightness(.92); }
+.btn:disabled { opacity: .42; }
+.btn.small { min-height: 34px; padding: 0 13px; font-size: 16px; }
+.btn.block { width: 100%; }
+.btn.soft { background: transparent; color: var(--link); box-shadow: inset 0 0 0 2px var(--rule); }
+.btn.soft:hover:not(:disabled) { background: var(--tint); filter: none; }
+.btn.danger { background: var(--danger-tint); color: var(--danger); }
+.btn.ink { background: var(--ink); color: var(--on-ink); }
+.btn.go { background: var(--spark); color: var(--on-spark); }
+
+/* ── fields ── */
+.field {
+  width: 100%; height: 42px; padding: 0 14px;
+  background: var(--panel); border: 2px solid var(--rule); border-radius: var(--r);
+  font-size: 15px;
+}
+.field::placeholder { color: var(--soft); }
+.field:focus { border-color: var(--accent); outline: none; }
+textarea.field { height: auto; padding: 10px 14px; line-height: 1.4; resize: vertical; }
+input[type="range"] { accent-color: var(--accent); }
+input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; flex: none; }
+
+/* ── words ── */
+.hint { font-size: 13px; line-height: 1.4; color: var(--muted); }
+.empty { padding: 26px 18px; text-align: center; color: var(--muted); font-size: 14px; }
+
+/* ── a short word about what just happened ── */
+.toast-msg {
+  padding: 10px 14px; border-radius: var(--r);
+  background: var(--ink); color: var(--on-ink); font-size: 14px; font-weight: 600; line-height: 1.35;
+  border-left: 6px solid var(--ink-accent);
+  animation: toastIn .16s ease-out;
+}
+.toast-msg.success { border-left-color: var(--spark); }
+.toast-msg.warn { border-left-color: #FFD08A; }
+.toast-msg.error { background: var(--danger); border-left-color: #FFB4C4; }
+@keyframes toastIn { from { opacity: 0; transform: translateY(6px); } }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

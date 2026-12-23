@@ -9,493 +9,307 @@
        server URL. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' http: https: ws: wss: blob: data:; media-src 'self' blob: http: https:; connect-src 'self' http: https: ws: wss:;">
   <title>JobCount Phone</title>
+  <link rel="stylesheet" href="../shared/look.css">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-screen="loading" data-view="keypad">
 
-  <!-- Dev-mode ribbon — only visible when the launcher sets JOBCOUNT_ENV=dev -->
-  <div id="devRibbon" class="dev-ribbon" hidden>DEV</div>
+  <!-- ═══ Starting ═══ -->
+  <section id="screenLoading" class="full">
+    <div class="full-box">
+      <img class="mark" src="../../assets/icon.svg" alt="">
+      <h1>JobCount Phone</h1>
+      <p id="loadingSub">Starting up…</p>
+    </div>
+  </section>
 
-  <!-- Toast stack for call-control feedback -->
-  <div id="toastStack" class="toast-stack"></div>
+  <!-- ═══ Pairing ═══ -->
+  <section id="screenPairing" class="full" hidden>
+    <div class="full-box pair">
+      <img class="mark" src="../../assets/icon.svg" alt="">
+      <h1>Pair this PC</h1>
+      <p>In JobCount, open the shop's <b>Phone</b> page, press <b>Pair</b> on the Paired Devices panel, then <b>Copy Pairing Info</b>, and paste it here.</p>
 
-  <!-- ═══ App shell ═══ -->
-  <div id="app">
+      <div class="pair-form">
+        <label for="pairPayload">Pairing info</label>
+        <textarea id="pairPayload" class="field" rows="3" placeholder="Paste it here" spellcheck="false"></textarea>
+        <div id="pairServerBadge" class="server-badge" style="display:none;"><span class="sb-text"></span></div>
 
-    <!-- Top bar: always visible -->
-    <header id="topbar">
-      <div class="brand">
-        <div class="brand-mark">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <div>
-          <div class="brand-name">JobCount Phone</div>
-          <div class="brand-sub" id="topbarSub">—</div>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <div id="statusPill" class="status-pill">
-          <span class="dot dot-gray"></span>
-          <span id="statusText">Loading</span>
-        </div>
-        <div id="updatePill" class="update-pill" hidden title="Click to install update">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span id="updatePillText">Update ready</span>
-        </div>
-        <button class="icon-btn" id="btnSettings" title="Settings" style="display:none;">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
-        <button class="icon-btn" id="btnMinimize" title="Minimize to tray">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,14 10,14 10,20"/><polyline points="20,10 14,10 14,4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-        </button>
-      </div>
-    </header>
-
-    <!-- ═══ SCREEN: loading ═══ -->
-    <section id="screenLoading" class="screen">
-      <div class="center-stack">
-        <div class="pulse-logo">
-          <svg width="56" height="56" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <div class="hero-title">JobCount Phone</div>
-        <div class="hero-sub" id="loadingSub">Starting up…</div>
-      </div>
-    </section>
-
-    <!-- ═══ SCREEN: pairing ═══ -->
-    <section id="screenPairing" class="screen" hidden>
-      <div class="pair-wrap">
-        <div class="pair-hero">
-          <div class="pair-icon">
-            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <div class="pair-two">
+          <div>
+            <label for="pairCode">Code</label>
+            <input type="text" id="pairCode" class="field" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off" spellcheck="false">
           </div>
-          <h1>Pair this PC</h1>
-          <p>In JobCount, open your shop's <strong>Phone</strong> page, click <strong>Pair</strong> on the Paired Devices panel, then click <strong>Copy Pairing Info</strong> and paste below.</p>
-        </div>
-
-        <div class="pair-form">
-          <label>Pairing Info</label>
-          <textarea id="pairPayload" rows="3" placeholder="Paste pairing info from JobCount" spellcheck="false"></textarea>
-          <div class="hint">Or type the 6-digit code below if you've paired this server before.</div>
-
-          <div id="pairServerBadge" class="server-badge" style="display:none;">
-            <span class="sb-dot"></span>
-            <span class="sb-text"></span>
-          </div>
-
-          <label style="margin-top:14px;">Code</label>
-          <input type="text" id="pairCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off" spellcheck="false">
-
-          <label style="margin-top:14px;">Device Label (optional)</label>
-          <input type="text" id="pairLabel" maxlength="60" placeholder="Front Desk PC">
-
-          <button id="btnSubmitPair" class="btn-primary btn-block">
-            <span>Pair Device</span>
-          </button>
-
-          <div id="pairStatus" class="pair-status"></div>
-
-          <details class="advanced-toggle">
-            <summary>Advanced: manual server URL</summary>
-            <input type="url" id="pairServerUrl" placeholder="https://your-jobcount.example.com" autocomplete="off">
-            <div class="hint">Only needed if you're pairing without using the JobCount "Copy" button.</div>
-          </details>
-        </div>
-      </div>
-    </section>
-
-    <!-- ═══ SCREEN: softphone ═══ -->
-    <section id="screenPhone" class="screen" hidden>
-
-      <!-- ═══ Presence mode: Active rings on inbound / Passive stays silent ═══ -->
-      <div class="presence-bar" id="presenceBar" hidden>
-        <div class="presence-seg" role="group" aria-label="Phone status">
-          <button type="button" class="presence-opt is-selected" id="btnPresenceActive" data-mode="active">
-            <span class="presence-dot"></span> Active
-          </button>
-          <button type="button" class="presence-opt" id="btnPresencePassive" data-mode="passive">
-            <span class="presence-dot"></span> Passive
-          </button>
-        </div>
-        <div class="presence-hint" id="presenceHint">Ringing on incoming calls</div>
-      </div>
-
-      <!-- Call hero -->
-      <div class="call-hero" id="callHero">
-        <div class="call-label" id="callLabel">Ready</div>
-        <div class="call-title" id="callTitle">Waiting for calls…</div>
-        <div class="call-meta" id="callMeta"></div>
-        <div class="call-timer" id="callTimer" hidden>0:00</div>
-      </div>
-
-      <!-- Call control buttons -->
-      <div class="call-controls">
-        <div class="call-ctl">
-          <button id="btnAnswer" class="circle-btn btn-answer" disabled>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-          </button>
-          <div class="ctl-label">Answer</div>
-        </div>
-        <div class="call-ctl">
-          <button id="btnReject" class="circle-btn btn-reject" disabled>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-          <div class="ctl-label">Reject</div>
-        </div>
-        <div class="call-ctl">
-          <button id="btnHangup" class="circle-btn btn-hangup" disabled>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" transform="rotate(135 12 12)"/></svg>
-          </button>
-          <div class="ctl-label">Hangup</div>
-        </div>
-      </div>
-
-      <!-- Secondary row: mute + hold (active during a call) -->
-      <div class="mute-row">
-        <button id="btnMute" class="pill-btn" disabled>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-          <span id="muteLabel">Mute</span>
-        </button>
-        <button id="btnHold" class="pill-btn" disabled>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-          <span id="holdLabel">Hold</span>
-        </button>
-        <button id="btnTransfer" class="pill-btn" disabled>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
-          <span id="transferLabel">Transfer</span>
-        </button>
-        <button id="btnGroup" class="pill-btn" disabled title="Start a group conference with other paired devices">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span id="groupLabel">Group</span>
-        </button>
-        <button id="btnTranscribe" class="pill-btn" disabled title="Live transcribe + translate this call">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>
-          <span id="transcribeLabel">Transcribe</span>
-        </button>
-      </div>
-
-      <!-- Inline mic-gain slider, visible during an active call so the user
-           can boost or trim their voice without diving into Settings. -->
-      <div class="mic-gain-inline" id="micGainInline" hidden>
-        <span class="mgi-label">Mic</span>
-        <input type="range" id="micGainSliderInline" min="0.5" max="2" step="0.05" value="1">
-        <code id="micGainValueInline">1.00×</code>
-      </div>
-
-      <!-- Inline speaker-volume slider, paired with the mic slider. Adjusts
-           how loud the caller is heard, live during a call. -->
-      <div class="mic-gain-inline" id="speakerVolInline" hidden>
-        <span class="mgi-label">Spk</span>
-        <input type="range" id="speakerVolSliderInline" min="0" max="1" step="0.05" value="1">
-        <code id="speakerVolValueInline">100%</code>
-      </div>
-
-      <!-- Transfer picker — small overlay anchored inside the phone screen.
-           Shown only when the user clicks Transfer during an active call. -->
-      <div id="transferPicker" class="transfer-picker" hidden>
-        <div class="transfer-picker-head">
-          <strong>Transfer call to…</strong>
-          <button class="transfer-picker-close" id="btnTransferClose">×</button>
-        </div>
-        <div id="transferPickerBody" class="transfer-picker-body">
-          <div class="transfer-empty">Loading devices…</div>
-        </div>
-      </div>
-
-      <!-- ═══ LIVE QUEUE — callers waiting to be answered ═══ -->
-      <div class="live-section" id="sectionQueue">
-        <div class="live-section-head">
-          <div class="live-section-title">
-            <span class="dot dot-queue"></span>
-            <strong>Live Queue</strong>
-            <span id="queueCount" class="live-count">0</span>
-          </div>
-          <button id="btnAnswerNext" class="btn-accent" disabled>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-            Answer Next
-          </button>
-        </div>
-        <div class="live-section-body" id="queueList">
-          <div class="live-empty">No callers waiting.</div>
-        </div>
-      </div>
-
-      <!-- ═══ ON HOLD — calls any agent has parked ═══ -->
-      <div class="live-section" id="sectionHeld">
-        <div class="live-section-head">
-          <div class="live-section-title">
-            <span class="dot dot-held"></span>
-            <strong>On Hold</strong>
-            <span id="heldCount" class="live-count">0</span>
-          </div>
-        </div>
-        <div class="live-section-body" id="heldList">
-          <div class="live-empty">Nobody on hold.</div>
-        </div>
-      </div>
-
-      <!-- ═══ TABS: Recents | Contacts | Keypad | Group ═══ -->
-      <div class="tab-panels">
-        <!-- Recents -->
-        <div class="tab-panel" data-tab-panel="recents" hidden>
-          <div class="tab-head">
-            <strong>Recent calls</strong>
-            <button class="btn-link-sm" id="btnRecentsRefresh" title="Refresh">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M20.49 15a9 9 0 0 1-14.85 3.36L1 14"/></svg>
-            </button>
-          </div>
-          <div class="tab-body" id="recentsList">
-            <div class="tab-empty">Loading…</div>
+          <div>
+            <label for="pairLabel">Name of this PC</label>
+            <input type="text" id="pairLabel" class="field" maxlength="60" placeholder="Front desk">
           </div>
         </div>
 
-        <!-- Contacts -->
-        <div class="tab-panel" data-tab-panel="contacts" hidden>
-          <div class="tab-head">
-            <input type="search" id="contactsSearch" class="tab-search" placeholder="Search contacts…">
-          </div>
-          <div class="tab-body" id="contactsList">
-            <div class="tab-empty">Loading…</div>
+        <button id="btnSubmitPair" class="btn block">Pair</button>
+        <div id="pairStatus" class="pair-status"></div>
+
+        <details class="advanced">
+          <summary>Type the server's address</summary>
+          <input type="url" id="pairServerUrl" class="field" placeholder="https://jobcount.org" autocomplete="off">
+          <div class="hint">Only when the 6 digits are typed without the copied pairing info.</div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ The app: tabs, the phone, Messages ═══ -->
+  <div id="shell" hidden>
+
+    <nav id="rail" aria-label="Tabs">
+      <img class="rail-mark" src="../../assets/icon.svg" alt="">
+      <button class="tab-btn" data-tab="messages"><span class="tab-pic"><i data-icon="chats"></i><b class="badge" id="badgeMessages" hidden></b></span><span>Messages</span></button>
+      <button class="tab-btn active" data-tab="keypad"><span class="tab-pic"><i data-icon="keypad"></i><b class="badge lines-badge" id="badgeLines" hidden></b></span><span>Keypad</span></button>
+      <button class="tab-btn" data-tab="recents"><span class="tab-pic"><i data-icon="clock"></i></span><span>Recents</span></button>
+      <button class="tab-btn" data-tab="contacts"><span class="tab-pic"><i data-icon="people"></i></span><span>Contacts</span></button>
+      <button class="tab-btn" data-tab="team"><span class="tab-pic"><i data-icon="pc"></i></span><span>Team</span></button>
+      <button class="tab-btn" data-tab="group"><span class="tab-pic"><i data-icon="group"></i></span><span>Group</span></button>
+      <span class="rail-gap"></span>
+      <span id="devRibbon" class="dev-tag" hidden>DEV</span>
+      <button class="tab-btn" data-tab="settings" id="btnSettings"><span class="tab-pic"><i data-icon="gear"></i></span><span>Settings</span></button>
+    </nav>
+
+    <!-- ── the phone ── -->
+    <main id="phonePane">
+      <header class="pane-head">
+        <div class="head-top">
+          <span id="statusPill" class="status"><span class="dot dot-gray"></span><span id="statusText">Loading</span></span>
+          <span id="topbarSub" class="head-shop"></span>
+          <button id="updatePill" class="update-pill" hidden><i data-icon="download"></i><span id="updatePillText">Update ready</span></button>
+          <button id="btnPhoneOnly" class="head-btn" title="Phone only"><i data-icon="split"></i></button>
+          <button id="btnMinimize" class="head-btn" title="Hide to the tray. Calls still ring."><i data-icon="tray"></i></button>
+        </div>
+        <div class="head-title">
+          <h1 id="paneTitle">Keypad</h1>
+          <!-- Active rings on incoming calls, Passive stays silent -->
+          <div id="presenceBar" class="seg presence" role="group" aria-label="Does this phone ring" hidden>
+            <button type="button" id="btnPresenceActive" class="seg-opt is-selected" data-mode="active" title="Rings on incoming calls"><span class="lamp"></span>Active</button>
+            <button type="button" id="btnPresencePassive" class="seg-opt" data-mode="passive" title="Silent on incoming calls. Calling out and Answer next still work."><span class="lamp"></span>Passive</button>
           </div>
         </div>
+      </header>
+      <div class="stripe"></div>
+      <div id="presenceHint" class="strip-warn" hidden></div>
 
-        <!-- Team — paired desktop devices in the same shop. Click a row to
-             call that device directly (intercom). Online devices listed
-             first; offline ones disabled. -->
-        <div class="tab-panel" data-tab-panel="team" hidden>
-          <div class="tab-head">
-            <input type="search" id="teamSearch" class="tab-search" placeholder="Search devices…">
-            <button class="btn-mini" id="btnTeamRefresh" title="Refresh">↻</button>
-          </div>
-          <div class="tab-body" id="teamList">
-            <div class="tab-empty">Loading…</div>
-          </div>
+      <!-- The live call: incoming, calling, on the line. Stands above whatever tab is open. -->
+      <section id="callHero" class="call" data-state="idle" aria-live="polite">
+        <div class="call-line">
+          <span id="callLabel" class="call-plate">Ready</span>
+          <span id="callTimer" class="call-timer" hidden>0:00</span>
+        </div>
+        <div id="callTitle" class="call-title">Waiting for calls…</div>
+        <div id="callMeta" class="call-meta"></div>
+
+        <div class="call-ring">
+          <button id="btnReject" class="slab hang" disabled><i data-icon="call"></i><span>Decline</span></button>
+          <button id="btnAnswer" class="slab answer" disabled><i data-icon="call"></i><span>Answer</span></button>
+        </div>
+        <div class="call-tools">
+          <button id="btnMute" class="slab" disabled><i data-icon="mic"></i><span id="muteLabel">Mute</span></button>
+          <button id="btnHold" class="slab" disabled><i data-icon="pause"></i><span id="holdLabel">Hold</span></button>
+          <button id="btnTransfer" class="slab" disabled><i data-icon="forward"></i><span id="transferLabel">Transfer</span></button>
+          <button id="btnCallMessages" class="slab"><i data-icon="chat"></i><span>Messages</span></button>
+          <button id="btnGroup" class="slab" disabled title="Start a group conference with other paired devices"><i data-icon="group"></i><span id="groupLabel">Group</span></button>
+          <button id="btnTranscribe" class="slab" disabled title="Live transcribe + translate this call"><i data-icon="translate"></i><span id="transcribeLabel">Transcribe</span></button>
         </div>
 
-        <!-- Keypad -->
-        <div class="tab-panel" data-tab-panel="keypad">
-          <div class="dial-screen">
-            <input type="text" id="dialInput" placeholder="Enter number" autocomplete="off" spellcheck="false">
-            <div class="keypad">
-              <button class="key">1<span>&nbsp;</span></button>
-              <button class="key">2<span>ABC</span></button>
-              <button class="key">3<span>DEF</span></button>
-              <button class="key">4<span>GHI</span></button>
-              <button class="key">5<span>JKL</span></button>
-              <button class="key">6<span>MNO</span></button>
-              <button class="key">7<span>PQRS</span></button>
-              <button class="key">8<span>TUV</span></button>
-              <button class="key">9<span>WXYZ</span></button>
-              <button class="key">*<span>&nbsp;</span></button>
-              <button class="key">0<span>+</span></button>
-              <button class="key">#<span>&nbsp;</span></button>
+        <!-- Transfer: who should take the call -->
+        <div id="transferPicker" class="transfer" hidden>
+          <div class="transfer-head"><strong>Transfer to</strong><button id="btnTransferClose">Cancel</button></div>
+          <div id="transferPickerBody" class="transfer-body"></div>
+        </div>
+
+        <div class="call-sound">
+          <label id="micGainInline" class="mini-slider" hidden title="How loud they hear you"><i data-icon="mic"></i><input type="range" id="micGainSliderInline" min="0.5" max="2" step="0.05" value="1"><code id="micGainValueInline">1.00×</code></label>
+          <label id="speakerVolInline" class="mini-slider" hidden title="How loud you hear them"><i data-icon="volume"></i><input type="range" id="speakerVolSliderInline" min="0" max="1" step="0.05" value="1"><code id="speakerVolValueInline">100%</code></label>
+        </div>
+        <button id="btnHangup" class="slab hang wide" disabled><i data-icon="call"></i><span>End call</span></button>
+      </section>
+
+      <!-- Under the call: the shop's lines and the open tab. With no room for all of it, this part scrolls. -->
+      <div class="below">
+      <!-- The shop's lines: who waits, who is on hold -->
+      <div id="lines" class="lines">
+        <section class="live-section" id="sectionQueue">
+          <div class="live-head"><span class="live-name">Waiting</span><span id="queueCount" class="live-count">0</span><button id="btnAnswerNext" class="btn small" disabled>Answer next</button></div>
+          <div class="live-body" id="queueList"></div>
+        </section>
+        <section class="live-section" id="sectionHeld">
+          <div class="live-head"><span class="live-name">On hold</span><span id="heldCount" class="live-count">0</span></div>
+          <div class="live-body" id="heldList"></div>
+        </section>
+      </div>
+
+      <!-- Keypad -->
+      <div class="tab-panel keypad-panel" data-tab-panel="keypad">
+        <div class="dial-display">
+          <input type="text" id="dialInput" placeholder="Enter a number" autocomplete="off" spellcheck="false" aria-label="Number to call">
+          <div id="dialKnown" class="dial-known"></div>
+          <div id="dtmfSent" class="dtmf-sent"></div>
+        </div>
+        <div class="keypad">
+          <button class="key">1<span></span></button>
+          <button class="key">2<span>ABC</span></button>
+          <button class="key">3<span>DEF</span></button>
+          <button class="key">4<span>GHI</span></button>
+          <button class="key">5<span>JKL</span></button>
+          <button class="key">6<span>MNO</span></button>
+          <button class="key">7<span>PQRS</span></button>
+          <button class="key">8<span>TUV</span></button>
+          <button class="key">9<span>WXYZ</span></button>
+          <button class="key">*<span></span></button>
+          <button class="key">0<span>+</span></button>
+          <button class="key">#<span></span></button>
+        </div>
+        <div class="dial-row">
+          <button id="btnDialText" class="dial-side" title="Text this number" aria-label="Text this number" disabled><i data-icon="chat"></i></button>
+          <button id="btnDial" class="btn-call"><i data-icon="call"></i>Call</button>
+          <button id="btnBackspace" class="dial-side" title="Delete the last digit" aria-label="Delete the last digit"><i data-icon="backspace"></i></button>
+        </div>
+      </div>
+
+      <!-- Recents -->
+      <div class="tab-panel" data-tab-panel="recents" hidden>
+        <div class="tab-tools">
+          <div class="seg grow" role="group" aria-label="Which calls">
+            <button type="button" class="seg-opt is-selected" id="btnRecentsAll">All</button>
+            <button type="button" class="seg-opt" id="btnRecentsMissed">Missed</button>
+          </div>
+          <button class="square" id="btnRecentsRefresh" title="Refresh" aria-label="Refresh"><i data-icon="refresh"></i></button>
+        </div>
+        <div class="tab-body" id="recentsList"></div>
+      </div>
+
+      <!-- Contacts -->
+      <div class="tab-panel" data-tab-panel="contacts" hidden>
+        <div class="tab-tools"><label class="search"><i data-icon="search"></i><input type="search" id="contactsSearch" class="field" placeholder="Name or number"></label></div>
+        <div class="tab-body" id="contactsList"></div>
+      </div>
+
+      <!-- Team: the shop's other paired PCs and phones; Call rings that one -->
+      <div class="tab-panel" data-tab-panel="team" hidden>
+        <div class="tab-tools">
+          <label class="search"><i data-icon="search"></i><input type="search" id="teamSearch" class="field" placeholder="Search the team"></label>
+          <button class="square" id="btnTeamRefresh" title="Refresh" aria-label="Refresh"><i data-icon="refresh"></i></button>
+        </div>
+        <div class="tab-body" id="teamList"></div>
+      </div>
+
+      <!-- Group -->
+      <div class="tab-panel" data-tab-panel="group" hidden>
+        <div class="tab-body padded">
+          <p class="hint">Choose devices, add numbers, press Start. Everyone's phone rings and joins one conversation.</p>
+          <h2>Devices</h2>
+          <div id="groupInitDevices" class="gis-list"></div>
+          <h2>Numbers</h2>
+          <div id="groupInitNumbers" class="gis-list"></div>
+          <label class="search"><i data-icon="search"></i><input type="search" id="groupInitContactSearch" class="field" placeholder="Add a customer by name or number" autocomplete="off"></label>
+          <div id="groupInitContactList" class="gis-contact-list" hidden></div>
+          <div class="gis-add-row"><input type="tel" id="groupInitNumInput" class="field" placeholder="Or type a number"><button class="btn soft small" id="btnGroupInitAddNum">Add</button></div>
+          <button class="btn block" id="btnStartGroup" disabled>Start Group</button>
+        </div>
+      </div>
+
+      <!-- Settings -->
+      <section class="tab-panel" data-tab-panel="settings" id="screenSettings" hidden>
+        <div class="tab-body padded">
+          <h2>This PC</h2>
+          <label class="set" for="settingsLabel">Name</label>
+          <div class="with-btn"><input type="text" id="settingsLabel" class="field" maxlength="60"><button id="btnSaveSettings" class="btn small">Save</button></div>
+          <div class="hint">How the shop's other phones see it.</div>
+
+          <h2>Messages</h2>
+          <div class="set-row"><span id="settingsMessages">Not signed in</span><button id="btnMessagesAccount" class="btn soft small">Sign out</button></div>
+          <label class="check"><input type="checkbox" id="checkNotices" checked><span>Show a notice in the corner of the screen when a customer writes</span></label>
+          <label class="check"><input type="checkbox" id="checkAskFirst"><span>Ask "Send to …?" before a text goes out</span></label>
+
+          <h2>Sound</h2>
+          <label class="set" for="selectMicrophone">Microphone</label>
+          <select id="selectMicrophone" class="field"></select>
+          <label class="set" for="micGainSlider">Microphone level</label>
+          <div class="slider-row"><input type="range" id="micGainSlider" min="0.5" max="2" step="0.05" value="1"><code id="micGainValue">1.00×</code></div>
+          <label class="set" for="selectSpeaker">Speaker for calls</label>
+          <select id="selectSpeaker" class="field"></select>
+          <label class="set" for="speakerVolumeSlider">Call volume</label>
+          <div class="slider-row"><input type="range" id="speakerVolumeSlider" min="0" max="1" step="0.05" value="1"><code id="speakerVolumeValue">100%</code></div>
+
+          <h2>Ringing</h2>
+          <label class="set" for="selectRinger">Rings through</label>
+          <select id="selectRinger" class="field"></select>
+          <div class="hint">Desk speakers here, if the headset is unplugged between calls.</div>
+          <label class="set" for="selectRingtone">Ringtone</label>
+          <div class="with-btn"><select id="selectRingtone" class="field"></select><button class="btn soft small" id="btnPreviewRingtone" type="button">Listen</button></div>
+          <label class="set" for="ringerVolumeSlider">Ringer volume</label>
+          <div class="slider-row"><input type="range" id="ringerVolumeSlider" min="0" max="1" step="0.05" value="1"><code id="ringerVolumeValue">100%</code></div>
+
+          <h2>Update</h2>
+          <div class="update-status" id="updateStatus"></div>
+          <div class="with-btn"><button id="btnCheckUpdates" class="btn soft small">Check now</button><button id="btnInstallUpdate" class="btn small" hidden>Install &amp; Restart</button></div>
+
+          <!-- Dev-only: visible when JOBCOUNT_ENV=dev -->
+          <div id="devPublishPanel" class="dev-panel" hidden>
+            <div class="dev-title"><span class="dev-tag">DEV</span><strong>Publish Update</strong></div>
+            <div class="hint">Bumps the version, commits, tags and pushes. GitHub Actions builds the installer every paired PC updates to.</div>
+            <div class="info-row"><span>Current version</span><code id="devCurrentVersion">?</code></div>
+            <div class="dev-readiness" id="devReadiness"></div>
+            <div class="dev-actions">
+              <button class="btn small" data-bump="patch" disabled>Patch (1.0.0 → 1.0.1)</button>
+              <button class="btn small" data-bump="minor" disabled>Minor (1.0.0 → 1.1.0)</button>
+              <button class="btn small" data-bump="major" disabled>Major (1.0.0 → 2.0.0)</button>
             </div>
-            <div class="dial-row">
-              <button class="flat-btn" id="btnBackspace">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
-              </button>
-              <button class="btn-primary" id="btnDial">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-                Call
-              </button>
+            <div class="dev-log" hidden id="devLogWrap">
+              <div class="dev-log-bar"><span>Log</span><button id="btnCopyPublishLog">Copy</button><button id="btnClearPublishLog">Clear</button></div>
+              <pre id="devPublishLog"></pre>
             </div>
           </div>
-        </div>
 
-        <!-- Group initiation -->
-        <div class="tab-panel" data-tab-panel="group" hidden>
-          <div class="tab-head">
-            <strong>Start a group call</strong>
+          <h2>About</h2>
+          <div class="card">
+            <div class="info-row"><span>Shop</span><strong id="settingsShop">—</strong></div>
+            <div class="info-row"><span>Server</span><code id="settingsServer">—</code></div>
+            <div class="info-row"><span>Device ID</span><code id="settingsDeviceId">—</code></div>
+            <div class="info-row"><span>Version</span><code id="settingsAppVersion">—</code></div>
           </div>
-          <div class="tab-body">
-            <div class="group-init-hint">
-              Select paired devices and/or add phone numbers, then press
-              <b>Start Group</b>. Everyone's phone rings and joins the
-              same conversation.
-            </div>
-            <div class="group-init-section">
-              <div class="gis-title">Paired devices</div>
-              <div id="groupInitDevices" class="gis-list">
-                <div class="tab-empty">Loading…</div>
-              </div>
-            </div>
-            <div class="group-init-section">
-              <div class="gis-title">Phone numbers</div>
-              <div id="groupInitNumbers" class="gis-list"></div>
+          <button id="btnUnpair" class="btn danger block">Unpair this PC</button>
+          <div class="hint">The phone stops here and Messages sign out. To come back it needs a new pairing code.</div>
+        </div>
+      </section>
+      </div>
+    </main>
 
-              <!-- Quick-pick from contacts: type a name or number to filter,
-                   tap a row to add their number to the group invite list.
-                   Free-form input below is the fallback for non-contact dials. -->
-              <input type="search" id="groupInitContactSearch"
-                     class="tab-search" placeholder="Search contacts by name or number…"
-                     autocomplete="off">
-              <div id="groupInitContactList" class="gis-contact-list" hidden></div>
-
-              <div class="gis-add-row">
-                <input type="tel" id="groupInitNumInput" placeholder="+1 555 123 4567">
-                <button class="btn-mini" id="btnGroupInitAddNum">Add</button>
-              </div>
-            </div>
-            <button class="btn-primary btn-block" id="btnStartGroup" disabled>
-              Start Group
-            </button>
+    <!-- ── Messages ── The page itself is a view the main process lays over #messagesHere (src/messages/controller.js);
+         what is written here shows while it is on its way, or did not open. -->
+    <main id="messagesPane">
+      <!-- A call, when the phone's half is put away -->
+      <div id="callBar" hidden>
+        <button id="callBarOpen" title="Show the phone"><span id="callBarState"></span><strong id="callBarName"></strong><span id="callBarTime"></span></button>
+        <button id="callBarDecline" class="btn small hang">Decline</button>
+        <button id="callBarAnswer" class="btn small go">Answer</button>
+        <button id="callBarMute" class="btn small dim">Mute</button>
+        <button id="callBarEnd" class="btn small hang">End</button>
+      </div>
+      <div id="messagesHere">
+        <div class="pane-head"><div class="head-title"><h1>Messages</h1></div></div>
+        <div class="stripe"></div>
+        <div class="messages-cover">
+          <div id="messagesOpening"><span class="spinner"></span><p>Opening Messages…</p></div>
+          <div id="messagesFailed" hidden>
+            <h2>Messages didn't open</h2>
+            <p id="messagesReason"></p>
+            <div class="cover-btns"><button id="btnMessagesRetry" class="btn">Try again</button><button id="btnMessagesOther" class="btn soft">Another account</button></div>
           </div>
         </div>
       </div>
-
-      <!-- Tab bar -->
-      <nav class="tab-bar">
-        <button class="tab-btn" data-tab="recents">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span>Recents</span>
-        </button>
-        <button class="tab-btn" data-tab="contacts">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-          <span>Contacts</span>
-        </button>
-        <button class="tab-btn" data-tab="team">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 22h8"/><path d="M12 18v4"/></svg>
-          <span>Team</span>
-        </button>
-        <button class="tab-btn active" data-tab="keypad">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="4" height="4"/><rect x="10" y="3" width="4" height="4"/><rect x="17" y="3" width="4" height="4"/><rect x="3" y="10" width="4" height="4"/><rect x="10" y="10" width="4" height="4"/><rect x="17" y="10" width="4" height="4"/><rect x="3" y="17" width="4" height="4"/><rect x="10" y="17" width="4" height="4"/><rect x="17" y="17" width="4" height="4"/></svg>
-          <span>Keypad</span>
-        </button>
-        <button class="tab-btn" data-tab="group">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span>Group</span>
-        </button>
-      </nav>
-    </section>
-
-    <!-- ═══ SCREEN: settings ═══ -->
-    <section id="screenSettings" class="screen" hidden>
-      <div class="settings-wrap">
-        <h2 class="settings-title">Settings</h2>
-
-        <div class="settings-group">
-          <label>Device Label</label>
-          <input type="text" id="settingsLabel" maxlength="60">
-          <div class="hint">How this device appears in JobCount.</div>
-        </div>
-
-        <div class="settings-group">
-          <label>Microphone</label>
-          <select id="selectMicrophone"></select>
-        </div>
-
-        <div class="settings-group">
-          <label>Speaker</label>
-          <select id="selectSpeaker"></select>
-          <div class="hint">Choose your USB handset or headset from the dropdowns.</div>
-        </div>
-
-        <div class="settings-group">
-          <label>Speaker volume</label>
-          <div class="slider-row">
-            <input type="range" id="speakerVolumeSlider" min="0" max="1" step="0.05" value="1">
-            <code id="speakerVolumeValue">100%</code>
-          </div>
-          <div class="hint">How loud you hear the person on the other end. 100% = no change.</div>
-        </div>
-
-        <div class="settings-group">
-          <label>Mic sensitivity</label>
-          <div class="slider-row">
-            <input type="range" id="micGainSlider" min="0.5" max="2" step="0.05" value="1">
-            <code id="micGainValue">1.00×</code>
-          </div>
-          <div class="hint">Boost or reduce your outgoing mic volume. 1.00× = no change.</div>
-        </div>
-
-        <div class="settings-group">
-          <label>Ringer output</label>
-          <select id="selectRinger"></select>
-          <div class="hint">Where the ringtone plays. Set this to your desk speakers if your headset stays unplugged between calls.</div>
-        </div>
-
-        <div class="settings-group">
-          <label>Ringtone</label>
-          <div class="slider-row">
-            <select id="selectRingtone" style="flex:1;"></select>
-            <button class="btn-ghost-sm" id="btnPreviewRingtone" type="button">Preview</button>
-          </div>
-        </div>
-
-        <div class="settings-group">
-          <label>Ringer volume</label>
-          <div class="slider-row">
-            <input type="range" id="ringerVolumeSlider" min="0" max="1" step="0.05" value="1">
-            <code id="ringerVolumeValue">100%</code>
-          </div>
-          <div class="hint">Loudness of the ringtone — independent of call audio.</div>
-        </div>
-
-        <div class="settings-group settings-group-info">
-          <div class="info-row"><span>Shop</span><strong id="settingsShop">—</strong></div>
-          <div class="info-row"><span>Device ID</span><code id="settingsDeviceId">—</code></div>
-          <div class="info-row"><span>Server</span><code id="settingsServer">—</code></div>
-          <div class="info-row"><span>App Version</span><code id="settingsAppVersion">—</code></div>
-        </div>
-
-        <div class="settings-group">
-          <div class="update-status" id="updateStatus">Checking for updates…</div>
-          <div class="update-actions">
-            <button id="btnCheckUpdates" class="btn-ghost-sm">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M20.49 15a9 9 0 0 1-14.85 3.36L1 14"/></svg>
-              Check now
-            </button>
-            <button id="btnInstallUpdate" class="btn-primary-sm" hidden>Install &amp; Restart</button>
-          </div>
-        </div>
-
-        <div class="settings-group" style="display:flex; gap:8px;">
-          <button id="btnSaveSettings" class="btn-primary">Save</button>
-          <button id="btnBackFromSettings" class="btn-ghost">Back</button>
-        </div>
-
-        <!-- Dev-only "Publish Update" panel. Hidden in production
-             builds (visible only when JOBCOUNT_ENV=dev). -->
-        <div id="devPublishPanel" class="settings-group dev-publish-panel" hidden>
-          <div class="dev-panel-title">
-            <span class="dev-badge">DEV</span>
-            <strong>Publish Update</strong>
-          </div>
-          <div class="hint">Bumps the version, commits + tags + pushes — triggers GitHub Actions to build a new installer that all production devices auto-update to.</div>
-          <div class="dev-version-row">
-            <span>Current version</span>
-            <code id="devCurrentVersion">?</code>
-          </div>
-          <div class="dev-readiness" id="devReadiness"></div>
-          <div class="dev-publish-actions">
-            <button class="btn-ghost-sm" data-bump="patch" disabled>Patch (1.0.0 → 1.0.1)</button>
-            <button class="btn-ghost-sm" data-bump="minor" disabled>Minor (1.0.0 → 1.1.0)</button>
-            <button class="btn-ghost-sm" data-bump="major" disabled>Major (1.0.0 → 2.0.0)</button>
-          </div>
-          <div class="dev-log-wrap" hidden id="devLogWrap">
-            <div class="dev-log-toolbar">
-              <span class="dev-log-label">Log</span>
-              <button class="btn-ghost-sm dev-log-copy" id="btnCopyPublishLog" title="Copy the log to your clipboard">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                Copy Raw
-              </button>
-              <button class="btn-ghost-sm" id="btnClearPublishLog" title="Clear the log">Clear</button>
-            </div>
-            <pre id="devPublishLog" class="dev-publish-log"></pre>
-          </div>
-        </div>
-
-        <div class="settings-group">
-          <button id="btnUnpair" class="btn-danger">Unpair this device</button>
-          <div class="hint">Clears the stored token. You'll need a new pairing code to reconnect.</div>
-        </div>
-      </div>
-    </section>
+    </main>
   </div>
+
+  <!-- Short words about what just happened; stands in whichever half is showing (shell.js) -->
+  <div id="toastStack" class="toast-stack"></div>
 
   <!-- Twilio Voice SDK (UMD bundle from the npm package) -->
   <script src="../../node_modules/@twilio/voice-sdk/dist/twilio.min.js"></script>
@@ -503,6 +317,8 @@
   <!-- socket.io-client (UMD bundle) for real-time presence + events -->
   <script src="../../node_modules/socket.io-client/dist/socket.io.min.js"></script>
 
+  <script src="../shared/icons.js"></script>
+  <script src="shell.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

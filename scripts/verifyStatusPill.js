@@ -144,6 +144,7 @@ FakeDevice.instances = [];
     fetch: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" }),
     navigator: { mediaDevices: { enumerateDevices: async () => [], getUserMedia: async () => ({ getTracks: () => [] }) } },
     location: { reload() {} },
+    addEventListener() {},
     AudioContext: function () { return { close() {}, createGain: () => ({ connect() {}, gain: {} }) }; },
     Twilio: { Device: FakeDevice },
     io: null,

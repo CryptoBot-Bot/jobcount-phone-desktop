@@ -6,7 +6,9 @@
 //   'loading'  → initial; read config from main
 //   'pairing'  → no token stored; user enters code
 //   'phone'    → paired; Twilio Device connected; softphone live
-//   'settings' → overlay for label + audio device picker + unpair
+//
+// The tabs, Settings among them, are switchTab(). What stands around the phone
+// (Messages beside it, the bar of a call, notices of new texts) is shell.js.
 //
 // Uses window.jobcountPhone (preload bridge) for anything privileged:
 // HTTP calls, keychain token read/write, system info.
@@ -55,14 +57,12 @@
   const screens = {
     loading:  document.getElementById("screenLoading"),
     pairing:  document.getElementById("screenPairing"),
-    phone:    document.getElementById("screenPhone"),
-    settings: document.getElementById("screenSettings"),
+    phone:    document.getElementById("shell"),
   };
   const topbarSub = document.getElementById("topbarSub");
   const statusDot = document.querySelector("#statusPill .dot");
   const statusText = document.getElementById("statusText");
   const loadingSub = document.getElementById("loadingSub");
-  const btnSettings = document.getElementById("btnSettings");
   const btnMinimize = document.getElementById("btnMinimize");
 
   // Pair form
@@ -138,7 +138,6 @@
   const settingsDeviceId = document.getElementById("settingsDeviceId");
   const settingsServer = document.getElementById("settingsServer");
   const btnSaveSettings = document.getElementById("btnSaveSettings");
-  const btnBackFromSettings = document.getElementById("btnBackFromSettings");
   const btnUnpair = document.getElementById("btnUnpair");
 
   // ─── State ─────────────────────────────────────────────────────
@@ -418,6 +417,7 @@
     try {
       const data = await apiFetch("/phone-device/contacts");
       const list = Array.isArray(data?.contacts) ? data.contacts : [];
+      _contactsCache = list;
       _contactNameByPhone.clear();
       for (const c of list) {
         for (const ph of [c.phone, c.phoneAlt]) {
@@ -432,13 +432,10 @@
 
   // ─── Screen helpers ────────────────────────────────────────────
   function showScreen(name) {
-    Object.entries(screens).forEach(([k, el]) => {
-      if (!el) return;
-      if (k === name) el.hidden = false;
-      else el.hidden = true;
-    });
-    // Settings button only visible when paired AND not already in settings
-    btnSettings.style.display = (name === "phone" || name === "settings") ? "" : "none";
+    Object.entries(screens).forEach(([k, el]) => { if (el) el.hidden = k !== name; });
+    document.body.dataset.screen = name;
+    if (name === "phone") window.Shell?.start();
+    else window.Shell?.stop();
   }
 
   // kind: 'gray' | 'yellow' | 'green' | 'red'
@@ -479,6 +476,7 @@
 
   function setCallState(state, payload) {
     callHero.classList.remove("ringing", "in-call");
+    callHero.dataset.state = state;
     _callState = state;
 
     // Tell main to capture/release the hardware volume keys. Capturing
@@ -528,7 +526,7 @@
       case "dialing":
         callLabel.textContent = "Dialing";
         callTitle.textContent = payload?.to || "";
-        callMeta.textContent = "";
+        callMeta.textContent = payload?.meta || "";
         callTimer.hidden = true;
         enable(btnAnswer, false);
         enable(btnReject, false);
@@ -540,15 +538,15 @@
       case "in-call":
         callHero.classList.add("in-call");
         callHero.classList.toggle("in-group", !!currentGroupName);
-        callLabel.textContent = currentGroupName ? "Group Call" : "On Call";
+        callLabel.textContent = currentGroupName ? "Group call" : "On the line";
         callTitle.textContent = payload?.caller || "";
         // In a group, meta always reflects the conference state — the
         // "caller" isn't meaningful when there are multiple participants.
         callMeta.textContent = currentGroupName
-          ? "Conference in progress — tap Group to manage"
+          ? "Conference in progress. Open Group to manage it."
           : (payload?.meta || "");
         callTimer.hidden = false;
-        startCallTimer();
+        if (!(payload?.keepClock && callStartedAt)) startCallTimer();
         enable(btnAnswer, false);
         enable(btnReject, false);
         enable(btnHangup, true);
@@ -566,7 +564,16 @@
         updateGroupButtonLabel();
         break;
     }
+    if (state === "idle") closeTransferPicker();
+    // An intercom call has no customer to write to.
+    const btnCallMessages = document.getElementById("btnCallMessages");
+    if (btnCallMessages) btnCallMessages.disabled = !_callPeer;
+    window.Shell?.callChanged(state);
   }
+
+  // Whose call this is, as a phone number: the call's Messages button opens
+  // their conversation. Empty for an intercom call or a group.
+  let _callPeer = "";
 
   // Group button's label + title change based on state:
   //   - Not in a group: "Group" — click starts a new one.
@@ -716,6 +723,7 @@ ${bar}\n`
     }
 
     topbarSub.textContent = config.shopName ? config.shopName : "Paired device";
+    fillSettings();
     showScreen("phone");
     setStatus("yellow", "Connecting");
     setCallState("idle");
@@ -793,8 +801,7 @@ ${bar}\n`
     pairServerUrlResolved = serverUrl.replace(/\/+$/, "");
     pairShopNameResolved = shopName || "";
     const short = (() => { try { return new URL(pairServerUrlResolved).host; } catch { return pairServerUrlResolved; } })();
-    const nameHtml = shopName ? `<strong>${shopName}</strong> · ` : "";
-    pairServerBadge.querySelector(".sb-text").innerHTML = `${nameHtml}<code>${short}</code>`;
+    pairServerBadge.querySelector(".sb-text").textContent = [shopName, short].filter(Boolean).join(" · ");
     pairServerBadge.style.display = "";
   }
 
@@ -1030,7 +1037,7 @@ ${bar}\n`
         callMeta.textContent = "Reconnecting to Twilio…";
         reconnectDevice().catch((e) => {
           console.error("reconnect failed:", e);
-          setStatus("red", "Offline — tap Reconnect", 60000);
+          setStatus("red", "Offline", 60000);
           callMeta.textContent = "Automatic reconnect failed. Press Reconnect.";
           showReconnectButton(true);
         });
@@ -1127,6 +1134,7 @@ ${bar}\n`
       // the meta line so the agent sees both at a glance.
       const contactName = lookupContactName(from);
       let callerDisplay;
+      _callPeer = isIntercom ? "" : from;
       if (isIntercom) {
         callerDisplay = intercomFromLabel || "Teammate";
       } else {
@@ -1135,23 +1143,23 @@ ${bar}\n`
 
       let meta;
       if (isIntercom) {
-        meta = "📞 Intercom · paired device";
+        meta = "Intercom · one of the shop's devices";
       } else if (isShopForwarded) {
         // Shop's main line is forwarding this caller to the agent. Make
         // sure the agent can tell at a glance — without this they could
         // mistake it for a direct-dial customer call.
         const who = contactName ? formatPhone(from) || from : (formatPhone(from) || from || "");
-        meta = "🏪 Shop Reception" + (shopName ? ` · ${shopName}` : "") + (who ? ` · ${who}` : "");
+        meta = "Shop's main line" + (shopName ? ` · ${shopName}` : "") + (who ? ` · ${who}` : "");
       } else if (transferFromLabel) {
         meta = `Transfer from ${transferFromLabel}`;
       } else if (isResume) {
-        meta = "Resumed call — tap Answer";
+        meta = "Back from hold: press Answer";
       } else if (contactName) {
         // Got a real name → show the formatted number under it.
         meta = formatPhone(from) || from;
         if (shopName) meta += ` · ${shopName}`;
       } else {
-        meta = shopName || "Tap Answer";
+        meta = shopName || "Press Answer";
       }
       setCallState("ringing", { caller: callerDisplay, meta });
 
@@ -1173,7 +1181,7 @@ ${bar}\n`
       call.on("accept", () => {
         stopRing();
         activeDirection = "incoming";
-        setCallState("in-call", { caller: callerDisplay });
+        setCallState("in-call", { caller: callerDisplay, meta: contactName ? formatPhone(from) : "" });
         reportBusyState(true);
         // Apply current mic-gain pref to this call. No-op at 1.00×.
         applyMicGainToActiveCall(userPrefs.micGain).catch(() => {});
@@ -1287,6 +1295,11 @@ ${bar}\n`
         };
       });
 
+      // A customer wrote: a notice in the corner of the screen (shell.js).
+      presenceSocket.on("sms:inbound", (payload) => {
+        window.Shell?.textIn(payload, (raw) => ({ name: lookupContactName(raw), phone: formatPhone(raw) }));
+      });
+
       // Server pushes this when THIS device's presence mode changes (e.g. the
       // toggle was flipped in another window of the same device). Reflect it
       // without persisting — the server already holds the authoritative value.
@@ -1376,7 +1389,8 @@ ${bar}\n`
       });
       // Dock it right next to the status pill.
       const pill = document.getElementById("statusPill");
-      (pill?.parentElement || document.body).appendChild(btn);
+      if (pill && pill.after) pill.after(btn);
+      else document.body.appendChild(btn);
     }
     if (btn) btn.style.display = show ? "" : "none";
   }
@@ -1424,25 +1438,46 @@ ${bar}\n`
     muteLabel.textContent = nowMuted ? "Muted" : "Mute";
   });
 
-  btnDial.addEventListener("click", async () => {
-    if (!device) return;
-    const raw = (dialInput.value || "").trim();
+  // Call with nothing typed brings back the last number, as a phone does.
+  let _lastDialed = "";
+  btnDial.addEventListener("click", () => {
+    const typed = (dialInput.value || "").trim();
+    if (!typed) {
+      if (_lastDialed) setDialed(_lastDialed);
+      return;
+    }
+    placeCall(typed);
+  });
+
+  // Every call to a number starts here: the keypad, Recents, Contacts, and
+  // "Call" in a conversation. `name`: who it is, when the caller knows.
+  async function placeCall(typed, name = "") {
+    // The spaces and brackets are for the eye; the server gets the digits.
+    const raw = /[a-z]/i.test(typed) ? String(typed).trim() : String(typed).replace(/[\s().-]/g, "");
     if (!raw) return;
+    if (activeCall) { toast("You are on a call already.", "warn"); return; }
+    if (!device) { toast("The phone is not connected yet.", "error"); return; }
+    _lastDialed = raw;
 
     // Support queue:<shopId> for "Answer Next" semantics when agents dial
     // from the JobCount web cockpit. From the desktop app we usually dial
     // regular numbers but allow it if pasted.
     const params = { To: raw };
     if (config && config.shopId) params.shopId = config.shopId;
+    _callPeer = /^\+?\d{7,15}$/.test(raw) ? raw : "";
 
-    const dialDisplay = lookupContactName(raw) || formatPhone(raw) || raw;
+    const known = name || lookupContactName(raw);
+    const dialDisplay = known || formatPhone(raw) || raw;
+    const numberLine = known ? formatPhone(raw) : "";
     try {
+      callHero.classList.remove("transfer-in", "shop-forwarded", "intercom");
       activeCall = await device.connect({ params });
       activeDirection = "outgoing";
-      setCallState("dialing", { to: dialDisplay });
+      setCallState("dialing", { to: dialDisplay, meta: numberLine });
+      setDialed("");
 
       activeCall.on("accept", async () => {
-        setCallState("in-call", { caller: dialDisplay });
+        setCallState("in-call", { caller: dialDisplay, meta: numberLine });
         reportBusyState(true);
         applyMicGainToActiveCall(userPrefs.micGain).catch(() => {});
         applySpeakerVolumeToActiveCall(userPrefs.speakerVolume);
@@ -1461,7 +1496,8 @@ ${bar}\n`
             );
             if (data?.childCallSid) {
               currentCustomerCallSid = data.childCallSid;
-              setCallState("in-call", { caller: dialDisplay });
+              // The same call, now with a leg to hold or transfer: its clock goes on.
+              setCallState("in-call", { caller: dialDisplay, meta: numberLine, keepClock: true });
               console.log("[outgoing] child call found:", data.childCallSid);
               return;
             }
@@ -1476,10 +1512,12 @@ ${bar}\n`
       activeCall.on("cancel", onCallDisconnect);
       activeCall.on("reject", onCallDisconnect);
     } catch (e) {
-      callLabel.textContent = "Dial failed";
-      callMeta.textContent = e.message || "Try again";
+      activeCall = null;
+      _callPeer = "";
+      setCallState("idle");
+      callMeta.textContent = `The call didn't start. ${e.message || "Try again."}`;
     }
-  });
+  }
 
   // ─── Presence mode (Active / Passive) ──────────────────────────
   //
@@ -1502,9 +1540,8 @@ ${bar}\n`
     if (btnPresenceActive) btnPresenceActive.classList.toggle("is-selected", !passive);
     if (btnPresencePassive) btnPresencePassive.classList.toggle("is-selected", passive);
     if (presenceHint) {
-      presenceHint.textContent = passive
-        ? "Silent on incoming — only Active phones ring"
-        : "Ringing on incoming calls";
+      presenceHint.hidden = !passive;
+      presenceHint.textContent = passive ? "Passive: this phone is silent when a customer calls." : "";
     }
   }
 
@@ -1534,8 +1571,8 @@ ${bar}\n`
       });
       toast(
         next === "passive"
-          ? "Passive — this phone won't ring on incoming calls"
-          : "Active — this phone rings on incoming calls",
+          ? "Passive: this phone stays silent on incoming calls"
+          : "Active: this phone rings on incoming calls",
         next === "passive" ? "warn" : "success"
       );
     } catch (e) {
@@ -1593,6 +1630,7 @@ ${bar}\n`
     activeCall = null;
     activeDirection = null;
     currentCustomerCallSid = null;
+    _callPeer = "";
     // Leaving the Voice SDK call ends our participation in any group
     // conference. Clear the flag so the next call starts fresh.
     currentGroupName = null;
@@ -1600,6 +1638,7 @@ ${bar}\n`
     reportBusyState(false);
     btnMute.classList.remove("active");
     muteLabel.textContent = "Mute";
+    callHero.classList.remove("transfer-in", "shop-forwarded", "intercom");
     if (btnHold) {
       btnHold.classList.remove("active");
       holdLabel.textContent = "Hold";
@@ -1612,19 +1651,84 @@ ${bar}\n`
   }
 
   // ─── Keypad ────────────────────────────────────────────────────
+  // Idle, the keys type a number; on the line they send tones. The computer's
+  // own keys do the same while the Keypad tab is open.
+  const dialKnown = document.getElementById("dialKnown");
+  const dtmfSent = document.getElementById("dtmfSent");
+  const btnDialText = document.getElementById("btnDialText");
+
+  // "9195550111" → "(919) 555-0111", for the eye, as it is typed.
+  function formatDialing(raw) {
+    const v = String(raw || "");
+    if (/[^\d\s().-]/.test(v)) return v;           // +, *, #, or a word: as typed
+    let d = v.replace(/\D/g, "");
+    const one = d.length === 11 && d[0] === "1" ? "1 " : "";
+    if (one) d = d.slice(1);
+    if (d.length > 10 || d.length < 4) return one + d;
+    if (d.length < 7) return `${one}(${d.slice(0, 3)}) ${d.slice(3)}`;
+    return `${one}(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+  }
+  function setDialed(v) {
+    dialInput.value = formatDialing(v);
+    showWhoIsTyped();
+  }
+  // Whose number this is; before it is whole, up to two customers it may be.
+  function showWhoIsTyped() {
+    const digits = (dialInput.value || "").replace(/\D/g, "");
+    if (btnDialText) btnDialText.disabled = _phoneKey(digits).length !== 10;
+    if (!dialKnown) return;
+    const name = lookupContactName(digits);
+    if (name) { dialKnown.textContent = name; return; }
+    const maybe = digits.length < 3 ? [] : _contactsCache
+      .map((c) => ({ name: c.name, number: [c.phone, c.phoneAlt].find((p) => String(p || "").replace(/\D/g, "").includes(digits)) }))
+      .filter((c) => c.number).slice(0, 2);
+    dialKnown.innerHTML = maybe.map((c) => `<button type="button" data-number="${esc(c.number)}">${esc(c.name)}</button>`).join("");
+  }
+  function pressDigit(digit) {
+    if (activeCall && activeCall.sendDigits && _callState !== "ringing") {
+      activeCall.sendDigits(digit);                  // Mid-call DTMF
+      if (dtmfSent) dtmfSent.textContent = (dtmfSent.textContent + digit).slice(-14);
+    } else {
+      setDialed((dialInput.value || "") + digit);
+    }
+  }
   keys.forEach((k) => {
-    k.addEventListener("click", () => {
-      const digit = k.firstChild?.textContent?.trim() || k.textContent.trim().charAt(0);
-      if (activeCall && activeCall.sendDigits) {
-        // Mid-call DTMF
-        activeCall.sendDigits(digit);
-      } else {
-        dialInput.value = (dialInput.value || "") + digit;
-      }
-    });
+    const digit = k.firstChild?.textContent?.trim() || k.textContent.trim().charAt(0);
+    let held = null, plus = false;
+    // Holding 0 types "+", as on a phone.
+    if (digit === "0") {
+      k.addEventListener("pointerdown", () => { plus = false; held = setTimeout(() => { plus = true; pressDigit("+"); }, 550); });
+      for (const ev of ["pointerup", "pointerleave"]) k.addEventListener(ev, () => clearTimeout(held));
+    }
+    k.addEventListener("click", () => { if (!plus) pressDigit(digit); plus = false; });
   });
   btnBackspace.addEventListener("click", () => {
-    dialInput.value = (dialInput.value || "").slice(0, -1);
+    const v = dialInput.value || "";
+    setDialed(/[^\d\s().-]/.test(v) ? v.slice(0, -1) : v.replace(/\D/g, "").slice(0, -1));
+  });
+  dialInput.addEventListener("input", () => {
+    // Typed at the end: keep it formatted. In the middle: leave the caret be.
+    if (dialInput.selectionStart === dialInput.value.length && !/[^\d\s().+*#-]/.test(dialInput.value)) dialInput.value = formatDialing(dialInput.value);
+    showWhoIsTyped();
+  });
+  dialInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") btnDial.click();
+    // Backspace over "(919) " takes the digit, not the bracket.
+    if (e.key === "Backspace" && dialInput.selectionStart === dialInput.selectionEnd && dialInput.selectionStart === dialInput.value.length) { e.preventDefault(); btnBackspace.click(); }
+  });
+  if (dialKnown) dialKnown.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-number]");
+    if (b) setDialed(b.getAttribute("data-number"));
+  });
+  if (btnDialText) btnDialText.addEventListener("click", () => window.Shell?.openMessages({ phone: dialInput.value }));
+  document.getElementById("btnCallMessages")?.addEventListener("click", () => window.Shell?.openMessages({ phone: _callPeer }));
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !/^[0-9*#+]$/.test(e.key)) return;
+    if (document.body.dataset.view !== "keypad" || /^(input|textarea|select)$/i.test(e.target.tagName || "")) return;
+    e.preventDefault();
+    pressDigit(e.key);
+    const k = [...keys].find((x) => x.firstChild?.textContent === e.key);
+    if (k) { k.classList.add("down"); setTimeout(() => k.classList.remove("down"), 110); }
   });
 
   // ─── Audio device picker ───────────────────────────────────────
@@ -2318,41 +2422,38 @@ ${bar}\n`
     });
   }
 
-  // ─── Settings screen ───────────────────────────────────────────
-  btnSettings.addEventListener("click", async () => {
+  // ─── Settings ──────────────────────────────────────────────────
+  function fillSettings() {
     settingsLabel.value = config?.label || "";
     settingsShop.textContent = config?.shopName || "—";
     settingsDeviceId.textContent = config?.deviceId || "—";
     settingsServer.textContent = config?.serverUrl || "—";
-    showScreen("settings");
-  });
-
-  btnBackFromSettings.addEventListener("click", () => showScreen("phone"));
+  }
 
   btnSaveSettings.addEventListener("click", async () => {
     const label = settingsLabel.value.trim();
-    if (label && label !== config.label) {
-      // Save locally first so the UI updates even if the server is
-      // temporarily unreachable.
-      await window.jobcountPhone.setLabel(label);
-      config.label = label;
-      // Push to the server so the manager's "Online Devices" list and
-      // the group/transfer pickers reflect the new name without the
-      // user having to re-pair.
-      try {
-        await apiFetch("/phone-device/set-label", {
-          method: "POST",
-          body: { label },
-        });
-      } catch (e) {
-        console.warn("label sync to server failed:", e.message);
-      }
+    if (!label || label === config.label) return;
+    // Save locally first so the UI updates even if the server is
+    // temporarily unreachable.
+    await window.jobcountPhone.setLabel(label);
+    config.label = label;
+    // Push to the server so the manager's "Online Devices" list and
+    // the group/transfer pickers reflect the new name without the
+    // user having to re-pair.
+    try {
+      await apiFetch("/phone-device/set-label", {
+        method: "POST",
+        body: { label },
+      });
+      toast("Saved", "success", 1500);
+    } catch (e) {
+      console.warn("label sync to server failed:", e.message);
+      toast("Saved on this PC. The shop's other phones still see the old name: the server didn't answer.", "warn", 5000);
     }
-    showScreen("phone");
   });
 
   btnUnpair.addEventListener("click", async () => {
-    if (!confirm("Unpair this device? You'll need a new pairing code to reconnect.")) return;
+    if (!confirm("Unpair this PC? The phone stops here, Messages sign out, and it needs a new pairing code to come back.")) return;
     if (device) {
       try { device.destroy(); } catch {}
       device = null;
@@ -2370,6 +2471,9 @@ ${bar}\n`
 
     await window.jobcountPhone.clearConfig();
     config = await window.jobcountPhone.getConfig();
+    btnSubmitPair.disabled = false;
+    pairStatus.className = "pair-status";
+    switchTab("keypad");
     showScreen("pairing");
     setStatus("gray", "Unpaired");
     topbarSub.textContent = "Not paired";
@@ -2455,22 +2559,24 @@ ${bar}\n`
   function renderQueue() {
     if (!queueList || !queueCount) return;
     queueCount.textContent = queueState.length;
+    document.getElementById("sectionQueue")?.classList.toggle("has-rows", queueState.length > 0);
+    window.Shell?.linesChanged(queueState.length, heldState.length);
     // Enabled whenever someone is waiting — clicking with an active
     // call auto-holds the current customer (see Answer Next handler).
     if (btnAnswerNext) btnAnswerNext.disabled = queueState.length === 0;
 
     if (!queueState.length) {
-      queueList.innerHTML = '<div class="live-empty">No callers waiting.</div>';
+      queueList.innerHTML = "";
       return;
     }
     queueList.innerHTML = queueState.map((c) => {
       const phone = c.from ? formatPhone(c.from) : "";
       const name = c.customerName || "";
-      // Name (if we have one) as the top line; phone number always as the
-      // main identifier — never "Unknown caller". When the number hasn't
-      // loaded yet (first poll after a new call) show a loading placeholder.
-      const primary = phone || (c.customerName ? c.customerName : "Loading…");
-      const secondary = name && phone ? name : "";
+      // The customer's name when we have one, their number under it; never
+      // "Unknown caller". When the number hasn't loaded yet (first poll after
+      // a new call) show a loading placeholder.
+      const primary = name || phone || "Loading…";
+      const secondary = name && phone ? phone : "";
       return `
       <div class="live-row" data-call-sid="${esc(c.callSid)}">
         <div class="lr-info">
@@ -2518,16 +2624,18 @@ ${bar}\n`
   function renderHeld() {
     if (!heldList || !heldCount) return;
     heldCount.textContent = heldState.length;
+    document.getElementById("sectionHeld")?.classList.toggle("has-rows", heldState.length > 0);
+    window.Shell?.linesChanged(queueState.length, heldState.length);
 
     if (!heldState.length) {
-      heldList.innerHTML = '<div class="live-empty">Nobody on hold.</div>';
+      heldList.innerHTML = "";
       return;
     }
     heldList.innerHTML = heldState.map((c) => {
       const phone = c.from ? formatPhone(c.from) : "";
       const name = c.customerName || "";
-      const primary = phone || (name ? name : "Loading…");
-      const secondary = name && phone ? name : "";
+      const primary = name || phone || "Loading…";
+      const secondary = name && phone ? phone : "";
       return `
       <div class="live-row" data-call-sid="${esc(c.callSid)}">
         <div class="lr-info">
@@ -2536,8 +2644,8 @@ ${bar}\n`
         </div>
         <div class="lr-time">${fmtDuration(c.waitTimeSeconds)}</div>
         <div class="lr-actions">
-          <button class="btn-mini resume" data-action="resume" data-sid="${esc(c.callSid)}">Resume</button>
-          <button class="btn-mini end" data-action="end" data-sid="${esc(c.callSid)}">End</button>
+          <button class="btn small ink" data-action="resume" data-sid="${esc(c.callSid)}">Resume</button>
+          <button class="btn small danger" data-action="end" data-sid="${esc(c.callSid)}">End</button>
         </div>
       </div>`;
     }).join("");
@@ -2574,7 +2682,7 @@ ${bar}\n`
             }
           }
           await apiFetch(`/phone-device/calls/${encodeURIComponent(sid)}/resume`, { method: "POST" });
-          toast("Resuming call — your phone will ring", "info", 2500);
+          toast("Bringing them back: your phone will ring", "info", 2500);
           // Optimistically remove from held list; server will confirm.
           heldState = heldState.filter((h) => h.callSid !== sid);
           renderHeld();
@@ -2615,7 +2723,7 @@ ${bar}\n`
         }
         const data = await apiFetch("/phone-device/answer-next", { method: "POST" });
         if (!data || !data.ok) throw new Error(data?.error || "No one waiting");
-        toast("Connecting next caller — your phone will ring", "info", 2500);
+        toast("The next caller is coming: your phone will ring", "info", 2500);
       } catch (err) {
         toast(`Answer Next failed: ${err.message}`, "error");
       } finally {
@@ -2691,7 +2799,7 @@ ${bar}\n`
   }
 
   function closeTransferPicker() {
-    if (!transferPicker) return;
+    if (!transferPicker || transferPicker.hidden) return;
     transferPicker.hidden = true;
   }
 
@@ -2728,7 +2836,7 @@ ${bar}\n`
         <div class="td-dot"></div>
         <div class="td-info">
           <div class="td-name">${esc(p.label || p.hostname || "Unnamed device")}</div>
-          <div class="td-sub">${esc(p.isOnline ? "Online" : "Offline")}${p.hostname && p.label ? " · " + esc(p.hostname) : ""}</div>
+          <div class="td-sub">${esc(deviceKind(p))} · ${p.isOnline ? "can ring now" : "offline"}</div>
         </div>
       </button>
     `;
@@ -2860,7 +2968,7 @@ ${bar}\n`
         currentGroupName = data.groupName;
         // Re-render so Hold/Transfer/Group reflect the group state.
         setCallState("in-call", { caller: callTitle.textContent });
-        toast("Group started — opening controls…", "success", 1500);
+        toast("Group started", "success", 1500);
         // Open the dedicated group-management window. The Voice SDK
         // keeps running in this window; the new window is pure UI.
         try { await window.jobcountPhone.openGroupWindow({ groupName: data.groupName }); }
@@ -2880,128 +2988,167 @@ ${bar}\n`
   const tabPanels  = document.querySelectorAll(".tab-panel");
 
   function switchTab(name) {
+    window.Shell?.viewChanged(name);
     tabButtons.forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === name));
     tabPanels.forEach((p) => { p.hidden = p.getAttribute("data-tab-panel") !== name; });
     if (name === "recents")  refreshRecents();
     if (name === "contacts") refreshContacts();
     if (name === "team")     refreshTeam();
     if (name === "group")    refreshGroupInit();
+    if (name === "settings") { fillSettings(); refreshPublishReadiness(); }
+    if (name === "keypad")   { try { dialInput.focus({ preventScroll: true }); } catch {} }
   }
   tabButtons.forEach((b) => b.addEventListener("click", () => switchTab(b.getAttribute("data-tab"))));
 
   // ─── Recents tab ─────────────────────────────────────────────
   const recentsList = document.getElementById("recentsList");
   const btnRecentsRefresh = document.getElementById("btnRecentsRefresh");
+  let _recents = [];
+  let _recentsMissedOnly = false;
   async function refreshRecents() {
     if (!recentsList) return;
-    recentsList.innerHTML = '<div class="tab-empty">Loading…</div>';
+    if (!_recents.length) recentsList.innerHTML = '<div class="empty">Loading…</div>';
+    btnRecentsRefresh?.classList.add("busy");
     try {
-      const data = await apiFetch("/phone-device/recents?limit=50");
-      const recents = Array.isArray(data?.recents) ? data.recents : [];
-      if (!recents.length) {
-        recentsList.innerHTML = '<div class="tab-empty">No calls yet.</div>';
-        return;
-      }
-      recentsList.innerHTML = recents.map((r) => {
-        const other = r.counterparty || (r.direction === "in" ? (r.from || "") : (r.to || ""));
-        const phone = formatPhone(other);
-        const nameLine = r.customerName || phone || "Unknown";
-        const subLine  = r.customerName && phone && phone !== r.customerName ? phone : "";
-
-        // Three row variants:
-        //   - missed (inbound + not answered)          → red phone-down icon
-        //   - unanswered outbound (no-answer/busy/…)   → red arrow-up-right
-        //   - regular in / out                         → green / blue arrows
-        let iconCls, iconSvg;
-        if (r.missed) {
-          iconCls = "rec-missed";
-          iconSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M23 6L13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>';
-        } else if (r.direction === "out" && r.unanswered) {
-          iconCls = "rec-missed";
-          iconSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 7 21 7 21 13"/><path d="M21 7L10 18l-4-4L3 17"/></svg>';
-        } else if (r.direction === "in") {
-          iconCls = "rec-in";
-          iconSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="16 17 22 11"/><polyline points="22 11 22 17 16 17"/><path d="M22 11l-8 8-4-4-8 8"/></svg>';
-        } else {
-          iconCls = "rec-out";
-          iconSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="8 7 2 13"/><polyline points="2 13 2 7 8 7"/><path d="M2 13l8-8 4 4 8-8"/></svg>';
-        }
-
-        const when = relTime(r.at);
-        const statusLabel =
-          r.missed                       ? "Missed" :
-          r.direction === "out" && r.unanswered ? "No answer" :
-          r.direction === "in"           ? "Incoming" :
-          "Outgoing";
-        return `
-        <div class="rec-row" data-number="${esc(other)}" title="${esc(statusLabel)}">
-          <div class="rec-icon ${iconCls}">${iconSvg}</div>
-          <div class="rec-info">
-            <div class="rec-name">${esc(nameLine)}</div>
-            ${subLine ? `<div class="rec-sub">${esc(subLine)}</div>` : ""}
-          </div>
-          <div class="rec-time">${esc(when)}</div>
-        </div>`;
-      }).join("");
+      const data = await apiFetch("/phone-device/recents?limit=100");
+      _recents = Array.isArray(data?.recents) ? data.recents : [];
+      renderRecents();
     } catch (e) {
-      recentsList.innerHTML = `<div class="tab-empty">Couldn't load recents: ${esc(e.message)}</div>`;
+      recentsList.innerHTML = `<div class="empty">Couldn't load the calls: ${esc(e.message)}</div>`;
+    } finally {
+      btnRecentsRefresh?.classList.remove("busy");
     }
   }
-  if (btnRecentsRefresh) btnRecentsRefresh.addEventListener("click", refreshRecents);
-  if (recentsList) {
-    recentsList.addEventListener("click", (e) => {
-      const row = e.target.closest(".rec-row");
-      if (!row) return;
-      const num = row.getAttribute("data-number");
-      if (num) dialNumberFromTab(num);
-    });
+
+  // By day, newest first: who, their number, how the call went.
+  function renderRecents() {
+    const rows = _recentsMissedOnly ? _recents.filter((r) => r.missed) : _recents;
+    if (!rows.length) {
+      recentsList.innerHTML = `<div class="empty">${_recentsMissedOnly ? "No missed calls." : "No calls yet."}</div>`;
+      return;
+    }
+    let day = "";
+    recentsList.innerHTML = rows.map((r) => {
+      const other = r.counterparty || (r.direction === "in" ? (r.from || "") : (r.to || ""));
+      const phone = formatPhone(other);
+      const name = r.customerName || lookupContactName(other) || "";
+      const how =
+        r.missed ? ["callMissed", "Missed"] :
+        r.direction === "out" && r.unanswered ? ["callOut", "No answer"] :
+        r.direction === "in" ? ["callIn", "Incoming"] :
+        ["callOut", "Outgoing"];
+      const long = r.duration > 0 && !r.missed ? " · " + fmtDuration(r.duration) : "";
+      const at = new Date(r.at);
+      const d = dayName(at);
+      const head = d === day ? "" : `<div class="day">${esc(d)}</div>`;
+      day = d;
+      return head + personRow({
+        name: name || phone || "Unknown", number: other, customerId: r.customerId, cls: r.missed ? "missed" : "",
+        // The arrow says which way it went; the words, whose number it is.
+        sub: `<span title="${how[1]}">${picture(how[0])}</span><span>${esc((name && phone ? phone : how[1]) + long)}</span>`,
+        when: at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+      });
+    }).join("");
+  }
+  function dayName(d) {
+    const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const ago = Math.round((start(new Date()) - start(d)) / 86400000);
+    if (ago <= 0) return "Today";
+    if (ago === 1) return "Yesterday";
+    if (ago < 7) return d.toLocaleDateString([], { weekday: "long" });
+    return d.toLocaleDateString([], { month: "long", day: "numeric" });
   }
 
-  function relTime(iso) {
-    const d = new Date(iso);
-    const secs = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
-    if (secs < 60) return "just now";
-    if (secs < 3600) return Math.floor(secs / 60) + "m";
-    if (secs < 86400) return Math.floor(secs / 3600) + "h";
-    if (secs < 86400 * 7) return Math.floor(secs / 86400) + "d";
-    return d.toLocaleDateString();
+  // ─── Rows of people: Recents, Contacts ───────────────────────
+  // A press on the row puts the number on the keypad; the two buttons at its
+  // end open the conversation and call at once.
+  const picture = (name) => (window.icon ? window.icon(name) : "");
+  const TILES = ["#30396D", "#704A8B", "#3D7780", "#94468E", "#4A4F8C", "#5A3A78"];
+  function tile(name) {
+    const letters = String(name || "").replace(/[^\p{L}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);
+    if (!letters.length) return `<span class="tile">${picture("person")}</span>`;
+    let h = 0;
+    for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const two = (letters[0][0] + (letters.length > 1 ? letters[letters.length - 1][0] : "")).toUpperCase();
+    return `<span class="tile named" style="background:${TILES[h % TILES.length]}">${esc(two)}</span>`;
+  }
+  function personRow({ name, number, customerId, sub, when = "", cls = "" }) {
+    const can = _phoneKey(number).length === 10;
+    return `
+      <div class="row ${cls}" ${number ? `data-number="${esc(number)}"` : ""} data-name="${esc(name)}" data-customer="${esc(customerId || "")}">
+        ${tile(name)}
+        <div class="row-info"><div class="row-name">${esc(name)}</div><div class="row-sub">${sub}</div></div>
+        ${when ? `<div class="row-when">${esc(when)}</div>` : ""}
+        <button class="row-btn" data-do="text" title="Messages" aria-label="Messages with ${esc(name)}" ${can || customerId ? "" : "disabled"}>${picture("chat")}</button>
+        <button class="row-btn call-it" data-do="call" title="Call" aria-label="Call ${esc(name)}" ${number ? "" : "disabled"}>${picture("call")}</button>
+      </div>`;
+  }
+  function onPersonRow(e) {
+    const row = e.target.closest(".row");
+    if (!row) return;
+    const number = row.getAttribute("data-number");
+    const what = e.target.closest("[data-do]")?.getAttribute("data-do");
+    if (what === "text") window.Shell?.openMessages({ customerId: row.getAttribute("data-customer"), phone: number });
+    else if (what === "call") placeCall(number, lookupContactName(number));
+    else if (number) dialNumberFromTab(number);
+  }
+  if (btnRecentsRefresh) btnRecentsRefresh.addEventListener("click", refreshRecents);
+  if (recentsList) recentsList.addEventListener("click", onPersonRow);
+  for (const [id, missed] of [["btnRecentsAll", false], ["btnRecentsMissed", true]]) {
+    document.getElementById(id)?.addEventListener("click", () => {
+      _recentsMissedOnly = missed;
+      document.getElementById("btnRecentsAll").classList.toggle("is-selected", !missed);
+      document.getElementById("btnRecentsMissed").classList.toggle("is-selected", missed);
+      renderRecents();
+    });
   }
 
   // ─── Contacts tab ────────────────────────────────────────────
   const contactsList = document.getElementById("contactsList");
   const contactsSearch = document.getElementById("contactsSearch");
+  // The list the name map keeps fresh (refreshContactNameMap, every 5 minutes).
   let _contactsCache = [];
+  let _contactsShown = [];
+  let _contactsAsked = 0;
   async function refreshContacts() {
     if (!contactsList) return;
-    if (_contactsCache.length) { renderContacts(contactsSearch.value.trim()); return; }
-    contactsList.innerHTML = '<div class="tab-empty">Loading contacts…</div>';
-    try {
-      const data = await apiFetch("/phone-device/contacts");
-      _contactsCache = Array.isArray(data?.contacts) ? data.contacts : [];
-      renderContacts(contactsSearch.value.trim());
-    } catch (e) {
-      contactsList.innerHTML = `<div class="tab-empty">Couldn't load contacts: ${esc(e.message)}</div>`;
+    if (!_contactsCache.length) {
+      contactsList.innerHTML = '<div class="empty">Loading…</div>';
+      await refreshContactNameMap();
     }
+    renderContacts(contactsSearch.value.trim());
   }
-  function renderContacts(filter) {
+  const contactMatches = (c, f, digits) =>
+    c.name.toLowerCase().includes(f) ||
+    (digits.length >= 3 && [c.phone, c.phoneAlt].some((p) => String(p || "").replace(/\D/g, "").includes(digits)));
+
+  async function renderContacts(filter) {
     const f = (filter || "").toLowerCase();
-    const rows = f
-      ? _contactsCache.filter(
-          (c) => c.name.toLowerCase().includes(f) || (c.phone || "").includes(f)
-        )
-      : _contactsCache;
-    if (!rows.length) {
-      contactsList.innerHTML = '<div class="tab-empty">No contacts.</div>';
-      return;
-    }
-    contactsList.innerHTML = rows.map((c) => `
-      <div class="con-row" data-number="${esc(c.phone || c.phoneAlt)}">
-        <div class="con-info">
-          <div class="con-name">${esc(c.name)}</div>
-          <div class="con-sub">${esc(formatPhone(c.phone || c.phoneAlt))}</div>
-        </div>
-      </div>
-    `).join("");
+    const digits = /[a-z]/i.test(f) ? "" : f.replace(/\D/g, "");
+    const asked = ++_contactsAsked;
+    showContacts(f ? _contactsCache.filter((c) => contactMatches(c, f, digits)) : _contactsCache);
+    // The server hands out the first 500 customers; a search asks it for the rest.
+    if (f.length < 2 || _contactsCache.length < 500) return;
+    try {
+      const data = await apiFetch(`/phone-device/contacts?q=${encodeURIComponent(digits || filter)}`);
+      if (asked !== _contactsAsked || !Array.isArray(data?.contacts)) return;
+      const seen = new Set(_contactsShown.map((c) => c.id));
+      showContacts(_contactsShown.concat(data.contacts.filter((c) => !seen.has(c.id))));
+    } catch {}
+  }
+  function showContacts(rows) {
+    _contactsShown = rows;
+    contactsList.scrollTop = 0;
+    contactsList.innerHTML = rows.length ? "" : '<div class="empty">Nobody by that name or number.</div>';
+    moreContacts();
+  }
+  // A few screens at a time: a shop has hundreds of customers.
+  function moreContacts() {
+    const from = contactsList.querySelectorAll(".row").length;
+    const next = _contactsShown.slice(from, from + 60);
+    if (next.length) contactsList.insertAdjacentHTML("beforeend", next.map((c) => personRow({
+      name: c.name, number: c.phone || c.phoneAlt, customerId: c.id, sub: `<span>${esc(formatPhone(c.phone || c.phoneAlt))}</span>`,
+    })).join(""));
   }
   if (contactsSearch) {
     let deb;
@@ -3011,11 +3158,9 @@ ${bar}\n`
     });
   }
   if (contactsList) {
-    contactsList.addEventListener("click", (e) => {
-      const row = e.target.closest(".con-row");
-      if (!row) return;
-      const num = row.getAttribute("data-number");
-      if (num) dialNumberFromTab(num);
+    contactsList.addEventListener("click", onPersonRow);
+    contactsList.addEventListener("scroll", () => {
+      if (contactsList.scrollTop + contactsList.clientHeight > contactsList.scrollHeight - 400) moreContacts();
     });
   }
 
@@ -3025,10 +3170,9 @@ ${bar}\n`
   function dialNumberFromTab(num) {
     const cleaned = String(num || "").replace(/[^\d+]/g, "");
     if (!cleaned) return;
-    dialInput.value = cleaned;
+    setDialed(cleaned);
+    // The keypad takes the focus: Enter calls.
     switchTab("keypad");
-    // Focus the dial button so Enter would fire it.
-    setTimeout(() => { try { btnDial.focus(); } catch {} }, 80);
   }
 
   // ─── Team tab — paired-device intercom ───────────────────────
@@ -3045,13 +3189,13 @@ ${bar}\n`
 
   async function refreshTeam() {
     if (!teamList) return;
-    teamList.innerHTML = '<div class="tab-empty">Loading paired devices…</div>';
+    teamList.innerHTML = '<div class="empty">Loading paired devices…</div>';
     try {
       const data = await apiFetch("/phone-device/peers");
       _teamCache = Array.isArray(data?.peers) ? data.peers : [];
       renderTeam(teamSearch?.value?.trim() || "");
     } catch (e) {
-      teamList.innerHTML = `<div class="tab-empty">Couldn't load devices: ${esc(e.message)}</div>`;
+      teamList.innerHTML = `<div class="empty">Couldn't load devices: ${esc(e.message)}</div>`;
     }
   }
 
@@ -3066,30 +3210,23 @@ ${bar}\n`
       : _teamCache;
 
     if (!rows.length) {
-      teamList.innerHTML = '<div class="tab-empty">No other paired devices in this shop.</div>';
+      teamList.innerHTML = '<div class="empty">No other paired devices in this shop.</div>';
       return;
     }
 
-    teamList.innerHTML = rows.map((p) => {
-      const cls = p.isOnline ? "team-row online" : "team-row offline";
-      const sub = [
-        p.hostname || "",
-        p.platform || "",
-        p.isOnline ? "Online" : "Offline",
-      ].filter(Boolean).join(" · ");
-      return `
-        <div class="${cls}" data-team-id="${esc(p._id)}">
-          <span class="team-dot"></span>
-          <div class="team-info">
-            <div class="team-name">${esc(p.label || "Device")}</div>
-            <div class="team-sub">${esc(sub)}</div>
-          </div>
-          <button class="team-call-btn" data-team-call="${esc(p._id)}" ${p.isOnline ? "" : "disabled"}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-            Call
-          </button>
-        </div>`;
-    }).join("");
+    teamList.innerHTML = rows.map((p) => `
+      <div class="row ${p.isOnline ? "" : "offline"}" data-team-id="${esc(p._id)}">
+        <span class="tile">${picture(/^(ios|android)$/.test(p.platform) ? "phone" : "pc")}</span>
+        <div class="row-info">
+          <div class="row-name">${esc(p.label || "Device")}</div>
+          <div class="row-sub"><span class="lamp ${p.isOnline ? "on" : ""}"></span><span>${esc(deviceKind(p))} · ${p.isOnline ? "can ring now" : "offline"}</span></div>
+        </div>
+        <button class="row-btn call-it" data-team-call="${esc(p._id)}" title="Call" aria-label="Call ${esc(p.label || "device")}" ${p.isOnline ? "" : "disabled"}>${picture("call")}</button>
+      </div>`).join("");
+  }
+  // What a paired device is, in words.
+  function deviceKind(p) {
+    return { win32: "PC", darwin: "Mac", linux: "PC", ios: "iPhone", android: "Android phone", web: "Preview" }[p.platform] || p.hostname || "Device";
   }
 
   if (teamSearch) {
@@ -3144,6 +3281,7 @@ ${bar}\n`
     };
     if (config && config.shopId) params.shopId = config.shopId;
 
+    _callPeer = "";
     try {
       activeCall = await device.connect({ params });
       activeDirection = "outgoing";
@@ -3151,6 +3289,7 @@ ${bar}\n`
       // Mark the hero as an intercom too on the caller side so it
       // reads "Intercom" rather than a regular outbound call.
       callHero.classList.add("intercom");
+      callMeta.textContent = "Intercom";
 
       activeCall.on("accept", () => {
         setCallState("in-call", { caller: peer.label || "Device" });
@@ -3163,9 +3302,9 @@ ${bar}\n`
       activeCall.on("reject",     onCallDisconnect);
     } catch (e) {
       console.warn("[team] intercom dial failed:", e.message);
-      callMeta.textContent = `Couldn't reach ${peer.label || "device"}: ${e.message}`;
       activeCall = null;
       setCallState("idle");
+      callMeta.textContent = `Couldn't reach ${peer.label || "the device"}: ${e.message}`;
     }
   }
 
@@ -3179,7 +3318,7 @@ ${bar}\n`
 
   async function refreshGroupInit() {
     if (!groupInitDevices) return;
-    groupInitDevices.innerHTML = '<div class="tab-empty">Loading…</div>';
+    groupInitDevices.innerHTML = '<div class="empty">Loading…</div>';
     // Pull contacts in the background so the search filter has data to
     // work against — refreshContacts is idempotent + caches.
     if (!_contactsCache.length) refreshContacts().catch(() => {});
@@ -3187,7 +3326,7 @@ ${bar}\n`
       const data = await apiFetch("/phone-device/peers");
       const peers = Array.isArray(data?.peers) ? data.peers : [];
       if (!peers.length) {
-        groupInitDevices.innerHTML = '<div class="tab-empty">No other paired devices.</div>';
+        groupInitDevices.innerHTML = '<div class="empty">No other paired devices.</div>';
       } else {
         groupInitDevices.innerHTML = peers.map((p) => {
           const selected = _groupInitSelection.deviceIds.has(p._id);
@@ -3200,7 +3339,7 @@ ${bar}\n`
         }).join("");
       }
     } catch (e) {
-      groupInitDevices.innerHTML = `<div class="tab-empty">Couldn't load: ${esc(e.message)}</div>`;
+      groupInitDevices.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`;
     }
     renderGroupInitNumbers();
     updateStartGroupButton();
@@ -3283,7 +3422,7 @@ ${bar}\n`
     }
     if (!_contactsCache.length) {
       groupInitContactList.hidden = false;
-      groupInitContactList.innerHTML = '<div class="tab-empty">Loading contacts…</div>';
+      groupInitContactList.innerHTML = '<div class="empty">Loading contacts…</div>';
       return;
     }
     const matches = _contactsCache.filter((c) => {
@@ -3295,7 +3434,7 @@ ${bar}\n`
     }).slice(0, 12); // cap at 12 — beyond that the user should type more
     if (!matches.length) {
       groupInitContactList.hidden = false;
-      groupInitContactList.innerHTML = '<div class="tab-empty">No matches.</div>';
+      groupInitContactList.innerHTML = '<div class="empty">No matches.</div>';
       return;
     }
     groupInitContactList.hidden = false;
@@ -3352,7 +3491,7 @@ ${bar}\n`
         const data = await apiFetch("/phone-device/groups/new", { method: "POST", body: payload });
         if (!data || !data.ok) throw new Error(data?.error || "Start failed");
         currentGroupName = data.groupName;
-        toast("Group starting — opening controls…", "success", 1500);
+        toast("Group starting…", "success", 1500);
         try { await window.jobcountPhone.openGroupWindow({ groupName: data.groupName }); } catch {}
         // Reset selection for next time.
         _groupInitSelection.deviceIds.clear();
@@ -3764,6 +3903,13 @@ ${bar}\n`
   // Kick once at startup so the panel appears on the very first
   // settings open without a delay.
   refreshPublishReadiness();
+
+  // What shell.js asks of the phone.
+  window.PhoneApp = {
+    show: switchTab,
+    dial: (number, name) => placeCall(number, name),
+    toast,
+  };
 
   // ─── Kick off ──────────────────────────────────────────────────
   boot().catch((e) => {
