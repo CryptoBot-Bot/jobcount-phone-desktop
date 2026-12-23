@@ -1,30 +1,16 @@
-# Icons
+# The icon
 
-The source of truth is `icon.svg`. Platform-specific icon files are needed
-for packaging; generate them once with any tool you prefer. Recommended:
+A white handset and a message bubble on JobCount's facets, the low-poly mesh its eagle and bear are made of. The phone
+app carries the same drawing (`jobcount-phone-mobile` `tools/make-facets.mjs`): same mesh, same seed.
 
-- **Windows**: `icon.ico` — use [ImageMagick](https://imagemagick.org/) or
-  [RealFaviconGenerator](https://realfavicongenerator.net/):
-  ```
-  magick convert -density 384 icon.svg -define icon:auto-resize=256,128,64,48,32,16 icon.ico
-  ```
-- **macOS**: `icon.icns` — use [`png2icns`](https://formulae.brew.sh/formula/libicns)
-  or Icon Composer:
-  ```
-  magick convert -background none icon.svg -resize 1024x1024 icon-1024.png
-  png2icns icon.icns icon-1024.png
-  ```
-- **Linux**: `icon.png` — 512x512 recommended:
-  ```
-  magick convert -background none -density 384 icon.svg -resize 512x512 icon.png
-  ```
+    npm run draw-icon      draws the SVGs (scripts/draw-icon.js), then everything made from them
+    npm run build-icons    only the .ico and .png files (runs by itself before a build and a start)
+    node scripts/build-icons.js --sheet <file.png>     one picture with every size, to look at
 
-### Tray icon
+- `icon.svg`: 48 px and up. `icon-small.svg`: 16 to 40 px, with fewer facets, a bigger mark and no dots.
+  `icon-mono.svg`: white on nothing. These are the source; the `.ico` and `.png` files are in `.gitignore`.
+- `tray.png`, `tray-unread.png` (and `@2x`): the icon beside the clock; the second has a red mark while a text is unread.
+- `facets.png`: the mesh behind a call and the pairing page, drawn by the phone app's `tools/make-facets.mjs`.
+- `fonts/`: Barlow and Barlow Condensed (SIL Open Font License, `OFL.txt`).
 
-`tray-icon.png` should be a 16x16 (or 32x32 on hi-DPI) PNG with transparent
-background. A simple glyph of the phone mark with plain white fill works
-best — color gradients don't render well at small sizes.
-
-Until you generate these, the app falls back to Electron's default
-application icon and a blank tray slot (the tray still works — just no
-custom glyph).
+Windows keeps old icons in a cache: after an update the taskbar may show the old one until the next sign-in.
