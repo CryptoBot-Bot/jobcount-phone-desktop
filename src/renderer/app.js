@@ -2987,7 +2987,8 @@ ${bar}\n`
   const tabButtons = document.querySelectorAll(".tab-btn");
   const tabPanels  = document.querySelectorAll(".tab-panel");
 
-  function switchTab(name) {
+  function switchTab(asked) {
+    const name = window.Shell ? window.Shell.tabFor(asked) : asked;
     window.Shell?.viewChanged(name);
     tabButtons.forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === name));
     tabPanels.forEach((p) => { p.hidden = p.getAttribute("data-tab-panel") !== name; });

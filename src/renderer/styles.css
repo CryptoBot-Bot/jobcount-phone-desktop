@@ -3,7 +3,8 @@
  * The phone's window. Colours, letters, buttons and fields come from ../shared/look.css; here is only where things
  * stand.
  *
- *   from 980 px   the tabs at the left, the phone, Messages beside it. The Messages and Calendar tabs put the phone away.
+ *   from 980 px   the tabs at the left, the phone, Messages beside it: the conversation, then the people. The Calendar tab
+ *                 puts the phone away; there is no Messages tab.
  *   narrower      one thing at a time, the tabs at the bottom, as in the phone app.
  *
  * body[data-screen]  loading | pairing | phone          (app.js showScreen)
@@ -38,6 +39,7 @@
 #messagesPane { grid-area: messages; }
 body:is([data-view="messages"], [data-view="calendar"]) #shell { grid-template-columns: 78px 0 minmax(0, 1fr); }
 body:is([data-view="messages"], [data-view="calendar"]) #phonePane { display: none; }
+@media (min-width: 980px) { .tab-btn[data-tab="messages"] { display: none; } }
 
 /* ── the tabs ── */
 #rail { display: flex; flex-direction: column; background: var(--ink); color: var(--ink-muted); min-height: 0; overflow: hidden auto; scrollbar-width: none; }
@@ -51,7 +53,8 @@ body:is([data-view="messages"], [data-view="calendar"]) #phonePane { display: no
 .i { width: 1em; height: 1em; display: block; }
 [data-icon] { display: inline-flex; line-height: 0; font-style: normal; }
 .badge { position: absolute; top: -8px; left: 13px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 4px; background: #E0315A; color: #fff; font: 700 12px/19px var(--text-font); text-align: center; letter-spacing: 0; }
-.lines-badge { background: var(--spark); color: var(--on-spark); }
+.tab-btn[data-tab="keypad"] .badge { left: 17px; }
+.tab-btn[data-tab="keypad"] .lines-badge { left: auto; right: 17px; background: var(--spark); color: var(--on-spark); }
 .dev-tag { align-self: center; margin: 6px 0; padding: 1px 7px; border-radius: 4px; background: #FFD08A; color: #4A2A00; font: 700 13px/18px var(--big-font); letter-spacing: 1px; }
 
 /* ── the phone's half ── */
@@ -328,3 +331,4 @@ body.on-call .keypad { height: 206px; }
   .slab.hang, .slab.answer { height: 52px; }
   .slab.wide { height: 46px; }
 }
+  #badgePhone { display: none; }

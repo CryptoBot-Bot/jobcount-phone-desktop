@@ -63,9 +63,10 @@
 
     <nav id="rail" aria-label="Tabs">
       <img class="rail-mark" src="../../assets/icon.svg" alt="">
+      <!-- In a wide window Phone is the keypad with Messages beside it; the Messages tab is the narrow window's. -->
+      <button class="tab-btn active" data-tab="keypad"><span class="tab-pic"><i data-icon="call"></i><b class="badge lines-badge" id="badgeLines" hidden></b><b class="badge" id="badgePhone" hidden></b></span><span>Phone</span></button>
       <button class="tab-btn" data-tab="messages"><span class="tab-pic"><i data-icon="chats"></i><b class="badge" id="badgeMessages" hidden></b></span><span>Messages</span></button>
       <button class="tab-btn" data-tab="calendar"><span class="tab-pic"><i data-icon="calendar"></i></span><span>Calendar</span></button>
-      <button class="tab-btn active" data-tab="keypad"><span class="tab-pic"><i data-icon="keypad"></i><b class="badge lines-badge" id="badgeLines" hidden></b></span><span>Keypad</span></button>
       <button class="tab-btn" data-tab="recents"><span class="tab-pic"><i data-icon="clock"></i></span><span>Recents</span></button>
       <button class="tab-btn" data-tab="contacts"><span class="tab-pic"><i data-icon="people"></i></span><span>Contacts</span></button>
       <button class="tab-btn" data-tab="team"><span class="tab-pic"><i data-icon="pc"></i></span><span>Team</span></button>
@@ -86,7 +87,7 @@
           <button id="btnMinimize" class="head-btn" title="Hide to the tray. Calls still ring."><i data-icon="tray"></i></button>
         </div>
         <div class="head-title">
-          <h1 id="paneTitle">Keypad</h1>
+          <h1 id="paneTitle">Phone</h1>
           <!-- Active rings on incoming calls, Passive stays silent -->
           <div id="presenceBar" class="seg presence" role="group" aria-label="Does this phone ring" hidden>
             <button type="button" id="btnPresenceActive" class="seg-opt is-selected" data-mode="active" title="Rings on incoming calls"><span class="lamp"></span>Active</button>

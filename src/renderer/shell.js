@@ -15,8 +15,8 @@ window.Shell = (function () {
   const bridge = window.jobcountPhone?.messages;
   const $ = (id) => document.getElementById(id);
   const wide = window.matchMedia ? window.matchMedia("(min-width: 980px)") : { matches: true, addEventListener() {} };
-  const TITLES = { keypad: "Keypad", recents: "Recents", contacts: "Contacts", team: "Team", group: "Group", settings: "Settings", messages: "Messages", calendar: "Calendar" };
-  const OVER = ["messages", "calendar"]; // the tabs that put the phone's half away
+  const TITLES = { keypad: "Phone", recents: "Recents", contacts: "Contacts", team: "Team", group: "Group", settings: "Settings", messages: "Messages", calendar: "Calendar" };
+  const OVER = ["messages", "calendar"]; // the tabs that put the phone's half away (Messages: in a narrow window only)
 
   let view = "keypad";
   let lastPhoneView = "keypad";
@@ -78,9 +78,13 @@ window.Shell = (function () {
   }
   // Messages are beside the phone already in a wide window, unless the calendar stands there: then back to what stood
   // before it.
+  function tabFor(name) {
+    if (name !== "messages" || !wide.matches) return name;
+    if (view !== "calendar") return OVER.includes(view) ? lastPhoneView : view;
+    return OVER.includes(beforeCalendar) ? lastPhoneView : beforeCalendar;
+  }
   function showPage(name) {
-    if (view === name || (name === "messages" && wide.matches && view !== "calendar")) return;
-    window.PhoneApp?.show(name === "messages" && wide.matches && beforeCalendar !== "settings" ? beforeCalendar : name);
+    if (tabFor(name) !== view) window.PhoneApp?.show(name);
   }
 
   // ── a customer wrote ──
@@ -106,6 +110,7 @@ window.Shell = (function () {
   }
   function drawUnread(n) {
     badge($("badgeMessages"), n);
+    badge($("badgePhone"), n);
     if (!n) return void bridge?.badge({});
     // The number on the taskbar button: Windows takes a small picture.
     const c = document.createElement("canvas");
@@ -184,6 +189,7 @@ window.Shell = (function () {
     $("btnPhoneOnly").addEventListener("click", () => window.jobcountPhone.setPhoneOnly(wide.matches));
 
     const widthChanged = () => {
+      if (view === "messages" && wide.matches) window.PhoneApp?.show("messages"); // they stand beside the phone now
       $("btnPhoneOnly").title = wide.matches ? "Phone only: a small window, Messages in their own tab" : "Phone and Messages side by side";
       place();
     };
@@ -219,5 +225,5 @@ window.Shell = (function () {
     console.error("[shell]", e);
   }
 
-  return { start, stop, viewChanged, openMessages, textIn, callChanged, linesChanged, isStarted: () => started };
+  return { start, stop, viewChanged, tabFor, openMessages, textIn, callChanged, linesChanged, isStarted: () => started };
 })();

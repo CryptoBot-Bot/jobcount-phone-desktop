@@ -2,8 +2,9 @@
 //
 // The Messages page in this app's look (src/shared/look.css): a sheet of styles put over the page's own. Only how it
 // looks: nothing of the page's is moved in its code or switched off. The first half is the phone app's sheet
-// (jobcount-phone-mobile src/pageLook.ts, the Eagle tone); the second is the computer's: the list on the left and the
-// open conversation docked beside it, where the page in a browser floats it as a window.
+// (jobcount-phone-mobile src/pageLook.ts, the Eagle tone); the second is the computer's: the open conversation in the
+// middle of the window, beside the phone, and the list of people at the right edge (owner, 2026-12-23), where the page in
+// a browser floats the conversation as a window.
 //
 // The page's classes are jobcount views/mechanic-manager/phone/console.ejs; one that is renamed there keeps the page's
 // own style here, nothing breaks.
@@ -73,7 +74,13 @@ ${A}.fleet-win-name{font:700 24px/27px ${big}!important}
 ${A}.fleet-win-sub{font-size:12.5px!important;opacity:1!important;color:${L.inkMuted}!important}
 ${A}.fleet-win-actions{align-items:center}
 ${A}.fleet-win-btn{color:${L.inkAccent}!important}
-${A}.fleet-win-btn.fw-call{background:${L.spark}!important;color:${L.onSpark}!important;border-radius:6px!important}
+/* Call stands beside the name and says so: beside the zoom it was pressed by mistake (owner, 2026-12-23) */
+${A}.fleet-win-actions{display:contents}
+${A}.fleet-win-titlewrap{flex:0 1 auto!important}
+${A}.fleet-win-btn.fw-call:not([hidden]){display:inline-flex!important;align-items:center;gap:9px;width:auto!important;height:42px;margin:0 14px;padding:0 17px 0 14px;background:${L.spark}!important;color:${L.onSpark}!important;border-radius:6px!important;font-size:16px!important}
+${A}.fleet-win-btn.fw-call::after{content:'Call';font:700 21px/1 ${big};text-transform:uppercase}
+${A}.fleet-win-btn.fw-call:hover{filter:brightness(1.06)}
+${A}.fleet-win-zoom{margin-left:auto}
 ${A}#smsMessageList{background:${L.bg}!important;padding:12px 16px!important}
 ${A}.chat-bubble{font-size:15px!important;line-height:1.4;padding:9px 14px!important;border-radius:6px!important}
 ${A}.chat-bubble-me{background:${L.slab}!important;color:${L.onAccent}!important;border-bottom-right-radius:0!important}
@@ -99,13 +106,16 @@ ${A}.aiw-row textarea,${A}.aiw-mic,${A}.aiw-go{border-radius:6px!important}
 ${A}#convCards,${A}#bookingBar{background:${L.bg}!important;border-color:${L.line}!important;padding-left:14px!important;padding-right:14px!important}
 ${A}#convCards .cc-msum{border-radius:6px!important;min-height:40px!important}
 ${A}.bkb-btn{border-radius:6px!important}
+/* the customer and their cars, opened: its own height, up to what the chat and the typing box leave it, and it scrolls.
+   A long conversation squeezed it to a strip (owner, 2026-12-23): both could shrink, and the longer one won. */
+${A}#panelSms>#convCards:not(.jcp-folded){flex:0 0 auto!important}
 ${A}.chat-ctx-menu,${A}.att-chip{border-radius:6px!important}
 ${A}.modal-content{border-radius:6px!important}
 
 /* its questions and offers: a card in the middle of the window, not a sheet along its foot */
 @media (min-width:560px){${A}.jcp-sheet{justify-content:center;align-items:center}${A}.jcp-box{width:min(460px,92%);border-radius:8px!important}${A}.jcp-tip{left:auto;right:24px;max-width:360px}}
 
-/* wide enough for two: the list, and the conversation docked beside it */
+/* wide enough for two: the conversation, and the list of people at its right */
 @media (min-width:721px){
 ${A}{--jc-list:300px}
 ${A}body>main.container,${A}body>main{max-width:none!important;width:100%!important;padding:0!important;margin:0!important}
@@ -113,15 +123,19 @@ ${A}.sb-shell{display:block!important;min-height:0!important}
 ${A}.sb-main{padding:0!important;min-height:0!important}
 ${A}.sb-view.is-active[data-view="messages"]{height:100vh!important;gap:0!important;padding:0!important}
 ${A}#viewMessages>.sb-view-header{display:none!important}
-${A}.sb-msg-grid{grid-template-columns:var(--jc-list) 1fr!important;gap:0!important;height:100vh!important}
-${A}.sb-msg-side{border:0!important;border-radius:0!important;box-shadow:none!important;height:100vh!important;min-height:0!important;border-right:1px solid ${L.line}!important}
-${A}.sb-msg-grid::after{content:'Choose a conversation';grid-column:2;grid-row:1;box-sizing:border-box;height:100vh;display:flex;align-items:center;justify-content:center;font:500 16px/22px ${font};color:${L.muted};background:${L.stripe} 0 ${HEAD - 5}px/100% 5px no-repeat ${L.bg}}
+${A}.sb-msg-grid{grid-template-columns:minmax(0,1fr) var(--jc-list)!important;gap:0!important;height:100vh!important}
+${A}.sb-msg-side{grid-column:2;grid-row:1;border:0!important;border-radius:0!important;box-shadow:none!important;height:100vh!important;min-height:0!important;border-left:1px solid ${L.line}!important}
+${A}.sb-msg-grid::after{content:'Choose a conversation';grid-column:1;grid-row:1;box-sizing:border-box;height:100vh;display:flex;align-items:center;justify-content:center;font:500 16px/22px ${font};color:${L.muted};background:${L.stripe} 0 ${HEAD - 5}px/100% 5px no-repeat ${L.bg}}
 ${A}.sb-msg-main{display:none!important}
-${A}.fleet-win[data-channel="sms"]:not(.minimized){left:var(--jc-list)!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+${A}.fleet-win[data-channel="sms"]:not(.minimized){left:0!important;top:0!important;right:var(--jc-list)!important;bottom:0!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
 ${A}.fleet-win[data-channel="sms"] .fleet-win-resize,${A}.fleet-win[data-channel="sms"] .fw-min{display:none!important}
 ${A}.fleet-win[data-channel="sms"] .fleet-win-head{cursor:default!important;box-sizing:border-box;height:${HEAD}px;min-height:${HEAD}px!important;padding:14px 14px 0 18px!important;align-items:center}
 ${A}.fleet-win-name,${A}.fleet-win-sub{max-width:none!important}
 ${A}.chat-bubble{max-width:min(78%,560px)!important}
+/* Alex's button: in the head of the list, where it covers nobody's row; what it opens hangs from it */
+${A}#aiRobot{left:auto!important;right:16px!important;top:20px!important;bottom:auto!important}
+${A}#aiRobot .air-bot{width:42px!important;height:42px!important;font-size:20px!important;animation:none!important;box-shadow:none!important}
+${A}#aiRobot .air-bot-panel{left:auto!important;right:0!important;top:52px!important;bottom:auto!important}
 }
 @media (min-width:980px){${A}{--jc-list:340px}}
 `;
