@@ -21,6 +21,7 @@ module.exports = {
   slab: "linear-gradient(100deg, #704A8B 0%, #A34F9E 100%)",
   link: "#7A3F8C",
   tint: "#F2E2F2",
+  unread: "#E3122D",
   spark: "#8FD8CC",
   onSpark: "#1F2650",
   tiles: ["#30396D", "#704A8B", "#3D7780", "#94468E", "#4A4F8C", "#5A3A78"],

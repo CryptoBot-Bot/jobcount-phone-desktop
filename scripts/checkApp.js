@@ -129,6 +129,15 @@ const PARTS = {
 
       const rows = await m.run("(() => [...document.querySelectorAll('.conv-row :is(.conv-yelp-pill,.conv-ai-pill)')].map((s) => { const i = s.querySelector('.bi'), r = s.getBoundingClientRect(); return { is: s.title.slice(0, 24), seen: i ? getComputedStyle(i, '::before').content !== 'none' && i.getBoundingClientRect().width > 6 : parseFloat(getComputedStyle(s).fontSize) > 8, w: r.width } }))()");
       ok(rows.length >= 4 && rows.every((r) => r.seen) && rows.some((r) => /No customer/.test(r.is)) && rows.some((r) => /Yelp/.test(r.is)), "the small signs beside a name: Yelp, no profile, Instagram: none is an empty square", JSON.stringify(rows));
+      const { SERVER } = require("./preview/drive");
+      // Unread with a to-do: the to-do once pushed the count to another line, where it was looked for by eye.
+      await fetch(`${SERVER}/__sandbox/text-in?who=5&body=${encodeURIComponent("Unread " + port)}`, { method: "POST" });
+      await m.until("!!document.querySelector('.conv-row[data-customer-id].unread[data-name^=Cam]')", "Cam unread", 12000);
+      await fetch(`${SERVER}/__sandbox/todo?who=5&late=1`, { method: "POST" });
+      await m.until("!!document.querySelector('.conv-row.unread.has-todos[data-name^=Cam] .conv-todos')", "Cam's to-do in the list", 20000);
+      const bubbles = await m.run("[...document.querySelectorAll('.conv-row.unread')].filter((r) => r.offsetParent).map((r) => { const q = (s) => r.querySelector(s) && r.querySelector(s).getBoundingClientRect(), b = q('.conv-unread-badge'), a = q('.conv-avatar'), t = q('.conv-todos'), p = q('.conv-preview'), n = q('.conv-name'); return { who: r.dataset.name, dx: Math.round(b.right - a.right), dy: Math.round(b.top - a.top), clear: b.right <= n.left, words: Math.round(p.width), below: !t || t.top >= p.bottom - 1, todo: !!t, red: getComputedStyle(r.querySelector('.conv-unread-badge')).backgroundColor } })");
+      ok(bubbles.length >= 2 && bubbles.some((b) => b.todo) && bubbles.some((b) => !b.todo) && bubbles.every((b) => b.dx > 0 && b.dx <= 14 && b.dy < 0 && b.dy >= -14 && b.clear && b.below && b.words > 80 && b.red === "rgb(227, 18, 45)"), "unread: a red bubble on the corner of the picture in every row, a to-do on its own line under the words", JSON.stringify(bubbles));
+      if (process.env.CHECK_PICTURE) await app.picture(process.env.CHECK_PICTURE);
       const list = () => m.run("document.querySelector('.sb-msg-side').getBoundingClientRect().width");
       const whole = await p.run("innerWidth"), quarter = await list();
       ok(Math.abs(quarter - Math.max(300, whole / 4)) < 6, `the people take a quarter of the window: ${Math.round(quarter)} of ${whole}`);
@@ -145,7 +154,6 @@ const PARTS = {
       await p.run('console.log("[front] 0")');
       await wait(200);
       ok((await m.run("document.hasFocus()")) === false, "another window in front: nobody is looking, texts stay unread");
-      const { SERVER } = require("./preview/drive");
       const said = "Check " + Date.now().toString(36) + port; // the demo shop remembers earlier runs
       await fetch(`${SERVER}/__sandbox/text-in?who=3&body=${encodeURIComponent(said)}`, { method: "POST" });
       await m.until(`document.body.textContent.includes(${JSON.stringify(said)})`, "the new text");

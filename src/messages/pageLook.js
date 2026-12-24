@@ -59,17 +59,20 @@ ${A}.conv-row .conv-when{font-family:${font}!important;font-size:12.5px!importan
 ${A}.conv-row.unread .conv-when{color:${L.text}!important;font-weight:600}
 ${A}.conv-row .conv-preview{color:${L.muted}!important;font-size:14px!important}
 ${A}.conv-row.unread .conv-preview{color:${L.text}!important;font-weight:500}
-${A}.conv-row .conv-unread-badge{background:${L.accent}!important;color:${L.onAccent}!important;min-width:22px!important;height:22px;line-height:22px;padding:0 7px!important;font-size:12px!important;font-weight:700!important;border-radius:4px!important}
 /* the name has its line to itself; where else they write, and who answers, stand under it as small signs */
 ${A}.conv-row .conv-body{position:relative;display:grid;grid-template-columns:minmax(0,1fr) repeat(5,auto);column-gap:4px;align-items:center}
 ${A}.conv-row :is(.conv-line1,.conv-line2){display:contents}
 ${A}.conv-row .conv-name{grid-row:1;grid-column:1/-1;margin-right:72px!important}
 ${A}.conv-row .conv-when{position:absolute;right:0;top:4px;margin:0!important}
 ${A}.conv-row .conv-preview{grid-row:2;grid-column:1}
-${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill,.conv-unread-badge){grid-row:2;margin:0!important}
+${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill,.conv-todo-pill){grid-row:2;margin:0!important}
 ${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill){display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 5px!important;border-radius:4px!important;font-size:10px!important}
 ${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill):has(.bi){width:20px;padding:0!important;font-size:0!important}
 ${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill) .bi{font-size:12px!important;margin:0!important}
+/* to-dos have a line of their own: beside the words they pushed them, and the count, out of place (owner, 2026-12-24) */
+${A}.conv-row .conv-todos{grid-row:3;grid-column:1/-1}
+/* how many are unread: a red bubble on the corner of the picture, the same place in every row (owner, 2026-12-24) */
+${A}.conv-row .conv-unread-badge{position:absolute;z-index:2;top:-7px;left:0;transform:translateX(-100%);box-sizing:border-box;min-width:24px!important;height:24px;line-height:20px;padding:0 5px!important;margin:0!important;border:2px solid ${L.panel};border-radius:12px!important;background:${L.unread}!important;color:#fff!important;font-size:13px!important;font-weight:700!important}
 ${A}#aiRobot .air-bot{border-radius:8px!important;box-shadow:0 8px 22px rgba(8,12,24,.28)!important}
 
 /* a conversation */
