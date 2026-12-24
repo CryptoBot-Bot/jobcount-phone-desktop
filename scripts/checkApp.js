@@ -2,7 +2,7 @@
 // scripts/checkApp.js
 //
 //   npm run check                    every part, at the same time (about half a minute)
-//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window
+//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window | update | sound
 //
 // Runs the real app on the demo shop (scripts/preview) and goes through it as the person at the desk does: a call
 // rings, is answered, muted, put away; a customer writes; a booking is made and moved; someone signs in through the
@@ -57,9 +57,10 @@ const PARTS = {
       await p.run(press("btnCallMessages"));
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Maria')", "her conversation");
       ok(true, "Messages on the call opens her conversation");
-      await p.run('PhoneApp.show("messages")');
+      await p.run('PhoneApp.show("calendar")');
       await p.until(seen("callBar"), "the call's bar");
-      ok((await p.run(text("callBarName"))) === "Maria Lopez" && (await p.run(seen("callBarEnd"))) && !(await p.run(seen("callBarAnswer"))), "Messages over the whole window: the call stays in a bar on top");
+      ok((await p.run(text("callBarName"))) === "Maria Lopez" && (await p.run(seen("callBarEnd"))) && !(await p.run(seen("callBarAnswer"))), "the calendar over the whole window: the call stays in a bar on top");
+      ok(/on the line/.test((await p.run("jobcountPhone.installUpdateNow({})")).error || ""), "an update is refused while somebody is on the line");
       await p.run("jobcountPhone.messages.reload()");
       await wait(1500);
       ok((await p.run(state)) === "in-call", "Messages load again: the call goes on");
@@ -112,8 +113,9 @@ const PARTS = {
       await m.until("document.querySelectorAll('.conv-row').length >= 4", "the list of chats");
       ok(await m.run("typeof window.jobcountPhone === 'undefined' && typeof window.require === 'undefined' && Object.keys(window.ReactNativeWebView).join() === 'postMessage'"), "the page has one function of the app, and nothing else");
       ok((await m.run("getComputedStyle(document.querySelector('.conv-row .conv-name')).fontFamily")).includes("Barlow Condensed"), "the page wears the app's look");
-      const unread = () => p.run(`+(${text("badgeMessages")} || 0)`);
-      await p.until(`${text("badgeMessages")} !== ""`, "the unread count");
+      const unread = () => p.run(`+(${text("badgePhone")} || 0)`);
+      await p.until(`${text("badgePhone")} !== "" && ${seen("badgePhone")}`, "the unread count");
+      ok((await p.run('[...document.querySelectorAll(".tab-btn")].filter((b) => b.offsetParent).map((b) => b.dataset.tab).join()')) === "keypad,calendar,recents,contacts,team,group,settings" && (await p.run(text("paneTitle"))) === "Phone", "one tab for the phone and Messages: Phone");
       const before = await unread();
       ok(before === (await m.run("+document.getElementById('messagesUnreadBadge').textContent")), "unread on the tab = unread on the page: " + before);
 
@@ -122,8 +124,8 @@ const PARTS = {
       await p.run('[...document.querySelectorAll("#contactsList .row")].find((r) => /Walter/.test(r.textContent)).querySelector("[data-do=text]").click()');
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "Walter's chat");
       ok(true, "the message button beside a customer opens their conversation");
-      const side = await m.run("(() => { const w = document.querySelector('.fleet-win[data-channel=sms]').getBoundingClientRect(), l = document.querySelector('.sb-msg-side').getBoundingClientRect(); return { list: l.right, chat: w.left, right: innerWidth - w.right, top: w.top, bottom: innerHeight - w.bottom } })()");
-      ok(Math.abs(side.list - side.chat) <= 1 && [side.right, side.top, side.bottom].every((v) => Math.abs(v) < 1), "the conversation stands beside the list, edge to edge", JSON.stringify(side));
+      const side = await m.run("(() => { const w = document.querySelector('.fleet-win[data-channel=sms]').getBoundingClientRect(), l = document.querySelector('.sb-msg-side').getBoundingClientRect(); return { list: l.left, chat: w.right, left: w.left, right: innerWidth - l.right, top: w.top, bottom: innerHeight - w.bottom } })()");
+      ok(Math.abs(side.list - side.chat) <= 1 && [side.left, side.right, side.top, side.bottom].every((v) => Math.abs(v) < 1), "the conversation in the middle, the people at the right, edge to edge", JSON.stringify(side));
 
       await p.run('console.log("[front] 0")');
       await wait(200);
@@ -167,6 +169,13 @@ const PARTS = {
       await m.until("/F-150/.test((document.querySelector('.jcp-car:not([hidden])') || {}).textContent)", "his car's line"); // the panel of the chat before is there for a moment
       await m.run("document.querySelector('.jcp-car').click()");
       await m.until("[...document.querySelectorAll('#convCards button')].some((b) => /Quote/.test(b.textContent))", "+ Quote");
+      // A long conversation once squeezed the customer's panel to a strip nobody could read or scroll.
+      await m.run("(() => { const l = document.getElementById('smsMessageList'), d = document.createElement('div'); d.id = 'longChat'; d.style.cssText = 'flex:0 0 auto;height:9000px'; l.append(d) })()");
+      const card = await m.run("(() => { const c = document.getElementById('convCards'), r = (s) => document.querySelector(s).getBoundingClientRect(); return { panel: c.clientHeight, whole: c.scrollHeight, chat: r('#smsMessageList').height, box: innerHeight - r('#smsInput').bottom } })()");
+      ok(card.panel >= Math.min(card.whole, 180) && card.chat >= 60 && card.box >= 0, "a long conversation leaves the customer and their cars their height, and the typing box its place", JSON.stringify(card));
+      await m.run("document.getElementById('longChat').remove()");
+      const head = await m.run("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { fromName: r('.fw-call').left - r('.fleet-win-titlewrap').right, toZoom: r('.fleet-win-zoom').left - r('.fw-call').right, says: getComputedStyle(document.querySelector('.fw-call'), '::after').content, robot: document.querySelector('#aiRobot') ? r('#aiRobot').bottom : 0 } })()");
+      ok(head.fromName < 30 && head.toZoom >= 14 && head.says.includes("Call") && head.robot < 79, "Call stands beside the name, in words, away from the zoom", JSON.stringify(head));
       await m.run("[...document.querySelectorAll('#convCards button')].find((b) => /Quote/.test(b.textContent)).click()");
       await m.until("!!document.getElementById('nqConcern')", "the new quote");
       await wait(900); // its buttons are wired when their cars have come: a hand is slower than that
@@ -179,6 +188,12 @@ const PARTS = {
       ok(foot.bar < 140 && foot.box >= 0 && foot.list > 300 && foot.name > 100, "31 cars, closed channels, a person answering: one line over the typing box, the chat keeps its room", JSON.stringify(foot));
       await p.run('Shell.openMessages({ phone: "+19195550144" })');
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "back to Walter");
+
+      await m.run("document.getElementById('smsInput').value = 'Half a sentence'");
+      await p.run("jobcountPhone.installUpdateNow({ view: 'recents' })"); // nothing is downloaded: it only writes down where we are
+      const left = JSON.parse(fs.readFileSync(path.join(app.data, "phone-config.json"), "utf8")).resume || {};
+      ok(left.view === "recents" && /9195550144|\/c\/[a-f0-9]{24}$/.test(left.hash) && left.unsent === "Half a sentence", "before an update the app writes down its tab, the conversation and what is typed there", JSON.stringify(left));
+      await m.run("document.getElementById('smsInput').value = ''");
 
       await p.run("location.reload()");
       await p.until(online, "the phone's page again", 15000);
@@ -337,14 +352,164 @@ const PARTS = {
       const end = await p.run('(() => { const r = document.getElementById("btnHangup").getBoundingClientRect(); return { b: r.bottom, h: innerHeight } })()');
       ok(end.b <= end.h, "End call is on the screen without scrolling", JSON.stringify(end));
       await p.run(press("btnHangup"));
-      await p.run(press("btnPhoneOnly"));
+      await p.run('PhoneApp.show("messages")');
+      await p.run("jobcountPhone.setPhoneOnly(false)");
       await p.until("innerWidth > 980", "wide again");
+      await p.until(`document.body.dataset.view === "keypad" && ${seen("phonePane")} && ${seen("messagesPane")}`, "both halves");
+      ok(true, "made wide on the Messages tab: the phone and Messages side by side, on the Phone tab");
       await wait(700);
       ok(saved().windowBounds.width > 980, "wide again, and remembered");
       ok(!p.errors.length, "no errors in the phone's page", p.errors.slice(0, 3).join("\n        "));
     } finally { await app.stop(); fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
   },
 };
+
+// The start after an update, played: the older version wrote down where it was left.
+PARTS.update = async (port) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "jobcount-phone-check-"));
+  const file = path.join(data, "phone-config.json");
+  let app = await launch({ port, data });
+  try {
+    await app.phone.until(messagesAre("Signed in"), "Messages", 15000);
+    await app.stop();
+    const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify({ ...cfg, resume: { at: Date.now(), from: "1.0.0", view: "contacts", hash: "#messages/p/9195550133", unsent: "Friday at nine works" } }));
+    app = await launch({ port: port + 100, data });
+    const p = app.phone;
+    await p.until('document.body.dataset.view === "contacts" && document.body.dataset.screen === "phone"', "the tab that was open", 15000);
+    ok(/^Updated to \d/.test(await p.until('(document.getElementById("toastStack").textContent.match(/Updated to [\\d.]+/) || [])[0]', "the words")), "after an update: the tab that was open, and it says which version this is");
+    const m = await app.messages();
+    await m.until("window.JCPhoneApp && document.getElementById('smsHeaderName').textContent.includes('Priya')", "her conversation", 12000);
+    await m.until("document.getElementById('smsInput').value === 'Friday at nine works'", "the unsent text");
+    ok(true, "…the conversation that was open, with the text that was not sent yet");
+    ok(!JSON.parse(fs.readFileSync(file, "utf8")).resume, "…and it is forgotten: the next start is an ordinary one");
+    ok(!p.errors.length && !m.errors.length, "no errors in either page", [...p.errors, ...m.errors].slice(0, 3).join("\n        "));
+  } finally { await app.stop(); fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+};
+
+// Sound, with Chromium's own pretended microphones and speakers: nothing is heard, no real microphone is opened. The
+// voice is a file of known loudness; what Twilio's own library would send is measured behind it.
+PARTS.sound = async (port) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcount-phone-sound-")), file = path.join(dir, "voice.wav");
+  fs.writeFileSync(file, voice(-20));
+  const app = await launch({ port, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--use-file-for-fake-audio-capture=" + file.replace(/\\/g, "/")] });
+  const p = app.phone;
+  const pick = (id, i) => p.run(`(() => { const s = document.getElementById("${id}"); s.selectedIndex = ${i}; s.dispatchEvent(new Event("change")); return s.value })()`);
+  const slide = (id, v) => p.run(`(() => { const s = document.getElementById("${id}"); s.value = ${v}; s.dispatchEvent(new Event("input")) })()`);
+  const prefs = () => p.run("jobcountPhone.getPrefs()");
+  try {
+    await p.until(online, "online", 15000);
+    await p.run('PhoneApp.show("settings")');
+    const rows = await p.run('["selectSpeaker","selectMicrophone","selectRinger"].map((i) => [...document.getElementById(i).options].map((o) => o.text))');
+    ok(rows.every((r) => r.length >= 3 && /^As Windows/.test(r[0]) && !r.some((t) => /^(Default|Communications) - /.test(t))), "speaker, microphone and ringer: each has its list, every device once", JSON.stringify(rows));
+
+    // Twilio's real library beside the pretended calls: its microphone, its speakers.
+    await p.run(`(async () => {
+      const code = await (await fetch("../../node_modules/@twilio/voice-sdk/dist/twilio.min.js")).text().catch(() => "");
+      const box = {}; new Function("self", "window", "module", "exports", "define", code + ";return this").call(box, box, new Proxy(window, { get: (t, k) => { const v = k === "Twilio" ? box.Twilio : t[k]; return typeof v === "function" && !v.prototype ? v.bind(t) : v }, set: (t, k, v) => { box[k] = v; return true } }));
+      window.__real = box.Twilio;
+    })()`).catch(() => {});
+    if (!(await p.run("!!(window.__real && window.__real.Device)"))) await p.run(`(() => { const s = document.createElement("iframe"); s.id = "twilio"; s.srcdoc = "<script src='" + new URL("../../node_modules/@twilio/voice-sdk/dist/twilio.min.js", location.href) + "'></" + "script>"; document.body.append(s); return new Promise((r) => { s.onload = () => { window.__real = s.contentWindow.Twilio; r() } }) })()`);
+    await p.until("!!(window.__real && window.__real.Device)", "Twilio's library");
+    await p.run(`(async () => {
+      const part = (o) => btoa(JSON.stringify(o)).replace(/=+$/, "");
+      window.__line = new __real.Device(part({ typ: "JWT", alg: "none" }) + "." + part({ grants: { identity: "check", voice: { incoming: { allow: true } } }, exp: 4e9, iss: "SK0", sub: "AC0" }) + ".x", { logLevel: 5 });
+      await Sound.attach(__line);
+    })()`);
+    const mic = await pick("selectMicrophone", 1);
+    await p.until("__line.audio.inputDevice && __line.audio.inputDevice.deviceId === " + JSON.stringify(mic), "the chosen microphone");
+    ok((await prefs()).micDeviceId === mic && (await p.run("__line.audio.inputStream !== __line.audio._selectedInputDeviceStream")), "the chosen microphone goes to Twilio through our level");
+    // What goes in and what leaves this PC, over the same moments of the voice (its pauses left out), in decibels.
+    const levels = (ms = 1600) => p.run(`(async () => {
+      const c = window.__ear || (window.__ear = new AudioContext());
+      const ear = (s) => { const a = c.createAnalyser(); a.fftSize = 4096; c.createMediaStreamSource(s).connect(a); return { a, w: new Float32Array(4096), sum: 0, n: 0, l: [] } };
+      const all = [ear(__line.audio._selectedInputDeviceStream), ear(__line.audio.inputStream)];
+      for (let i = 0; i < ${ms} / 40; i++) { await new Promise((r) => setTimeout(r, 40)); for (const e of all) { e.a.getFloatTimeDomainData(e.w); e.l.push(e.w.reduce((s, v) => s + v * v, 0) / 4096); } }
+      const top = Math.max(...all[0].l), when = all[0].l.map((v) => v > top / 30);
+      const mean = (l) => { const on = l.filter((_, i) => when[i]); return 10 * Math.log10(on.reduce((s, v) => s + v, 0) / on.length) };
+      return { in: mean(all[0].l), out: mean(all[1].l) };
+    })()`);
+    const out = async () => (await levels()).out;
+    const louder = async (v) => { await slide("micGainSlider", v); await wait(200); const l = await levels(); return l.out - l.in; };
+    const by = [await louder(0.5), await louder(1), await louder(1.5)];
+    ok(Math.abs(by[0] + 6) < 1 && Math.abs(by[1]) < 1 && by[2] > 1.5 && by[2] < 4, `the microphone's slider: 50% changes the voice by ${by[0].toFixed(1)} dB, 100% by ${by[1].toFixed(1)}, 150% by ${by[2].toFixed(1)}`);
+    await slide("micGainSlider", 0.5);
+    const other = await pick("selectMicrophone", 2);
+    await p.until("__line.audio.inputDevice && __line.audio.inputDevice.deviceId === " + JSON.stringify(other), "the other microphone");
+    const after = await louder(0.5);
+    ok(Math.abs(after + 6) < 1, `another microphone, also in the middle of a call: the slider still holds (${after.toFixed(1)} dB at 50%)`);
+
+    await p.until('getComputedStyle(document.getElementById("micMeter")).getPropertyValue("--level") > 0.2', "the bar", 6000);
+    ok(true, "the bar in Settings shows the voice");
+    await p.run(press("btnCheckMic"));
+    await p.until('/^Set to \\d+%/.test(document.getElementById("micSays").textContent)', "Check and set", 20000);
+    await wait(400);
+    const set = await out();
+    ok(Math.abs(set + 20) < 3.5, `Check and set: the voice leaves this PC at ${set.toFixed(1)} dB (aimed at -20), level ${await p.run(text("micGainValue"))}`);
+
+    const spk = await pick("selectSpeaker", 2);
+    await p.until("[...__line.audio.speakerDevices.get()].map((d) => d.deviceId).join() === " + JSON.stringify(spk), "the chosen speaker");
+    await pick("selectSpeaker", 0);
+    await p.until("[...__line.audio.speakerDevices.get()].map((d) => d.deviceId).join() === 'default'", "Windows' own speaker");
+    ok((await prefs()).speakerDeviceId === "", "the customer's voice: the chosen speaker, and back to Windows' own");
+    // a player as Twilio makes them: not in the page, its stream from a call
+    await p.run('window.__theirs = new Audio(); __theirs.srcObject = __line.audio.inputStream; __theirs.play(); 0');
+    await slide("speakerVolSliderInline", 0.4);
+    ok((await p.run("__theirs.volume")) === 0.4 && (await p.run(text("speakerVolumeValue"))) === "40%", "their voice: the slider on the call and the one in Settings are one, and it is heard");
+    await p.run('__theirs2 = new Audio(); __theirs2.srcObject = __line.audio.inputStream; __theirs2.play(); 0');
+    ok((await p.run("__theirs2.volume")) === 0.4, "another headset during a call: the new player starts as loud as the last");
+
+    ok((await p.run('[...document.querySelectorAll("#ringtoneList .tone")].map((t) => t.dataset.name).join()')) === "Marimba,Crystal,Harp,Evening piano,Desk phone", "five rings to choose from");
+    await p.run("window.__bells = []; { const was = HTMLAudioElement.prototype.setSinkId; HTMLAudioElement.prototype.setSinkId = function (id) { __bells.push([this, id]); return was.call(this, id) } }");
+    const ringer = await pick("selectRinger", 2);
+    await slide("ringerVolumeSlider", 0.7);
+    await p.run('document.querySelector(\'[data-tone="harp"] input\').click()');
+    await p.until("__bells.length && !__bells[0][0].paused", "the ring to listen to");
+    const bell = "__bells[0][0]";
+    ok((await p.run(`${bell}.sinkId`)) === ringer && (await p.run(`${bell}.volume`)) === 0.7 && (await p.run(`${bell}.src.endsWith("harp.wav")`)), "choosing a ring plays it, in the ringer's speaker, as loud as it will ring");
+    await p.run('__preview.ring({ from: "+19195550111" })');
+    await p.run('PhoneApp.show("keypad")');
+    await wait(9500);
+    ok(await p.run(`!${bell}.paused && ${bell}.currentTime > 0 && ${bell}.loop`), "a call while listening: it rings on, past the end of the listening and on another tab");
+    await p.run(press("btnAnswer"));
+    ok(await p.run(`${bell}.paused`), "answered: silence at once");
+    await p.until(`${state} === "in-call"`, "on the line");
+    ok((await p.run(seen("speakerVolSliderInline"))) && (await p.run(seen("micGainSliderInline"))) && (await p.run(seen("btnCallSound"))), "on the call: two sliders, their voice and yours, and the way to the devices");
+    await p.run(press("btnHangup"));
+
+    await p.run('jobcountPhone.savePrefs({ ringerDeviceId: "gone", ringerDeviceLabel: "Old speakers", micDeviceId: "gone", micDeviceLabel: "Old headset", ringtoneId: "old-phone" })');
+    await p.run("location.reload()");
+    await p.until(online, "again", 15000);
+    ok((await p.run('document.getElementById("selectMicrophone").selectedOptions[0].text')) === "Old headset (not connected)", "a headset that is unplugged stays chosen, and it is said");
+    await p.run("window.__bells = []; { const was = HTMLAudioElement.prototype.play; HTMLAudioElement.prototype.play = function () { __bells.push(this); return was.call(this) } }");
+    await p.run('__preview.ring({ from: "+19195550111" })');
+    await p.until("__bells.some((b) => !b.paused && b.currentTime > 0)", "the ring");
+    ok(await p.run('__bells.some((b) => !b.paused && b.src.endsWith("desk.wav") && b.sinkId === "")'), "the ringer's speaker is gone: it rings in Windows' own; a ring of the older version became the nearest new one");
+    await p.run(press("btnReject"));
+    ok(!p.errors.length, "no errors in the phone's page", p.errors.slice(0, 3).join("\n        "));
+  } finally { await app.stop(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+};
+// Eight seconds that a microphone takes for speech: a buzz through three resonances, in syllables, with pauses.
+function voice(db) {
+  const rate = 48000, n = rate * 8, s = new Float64Array(n);
+  for (const [f, w] of [[520, 90], [1450, 130], [2500, 180]]) {
+    const r = Math.exp(-Math.PI * w / rate), b1 = 2 * r * Math.cos(2 * Math.PI * f / rate), b2 = -r * r;
+    let y1 = 0, y2 = 0, ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / rate, pitch = 125 + 18 * Math.sin(2 * Math.PI * 0.6 * t) + 6 * Math.sin(2 * Math.PI * 3.1 * t);
+      ph += pitch / rate;
+      const push = ph >= 1 ? ((ph -= 1), 1) : 0, y = push + (Math.random() - 0.5) * 0.01 + b1 * y1 + b2 * y2;
+      y2 = y1; y1 = y;
+      const syllable = Math.max(0, Math.sin(2 * Math.PI * 2.1 * t + 0.7 * Math.sin(2 * Math.PI * 0.37 * t))) ** 0.6, pause = t % 2.7 < 2.1 ? 1 : 0;
+      s[i] += y * syllable * pause * (1 - r);
+    }
+  }
+  const on = s.filter((v) => Math.abs(v) > 1e-4), up = 10 ** (db / 20) / Math.sqrt(on.reduce((a, v) => a + v * v, 0) / on.length);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  s.forEach((v, i) => b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v * up)) * 32000), 44 + i * 2));
+  return b;
+}
 
 const only = process.argv[2];
 (async () => {

@@ -19,6 +19,13 @@ itself works without it. Mechanics write from the browser.
 A quote, a work order, a customer open in the browser. A page that is open there
 already comes to the front instead of opening twice (Windows, Chrome or Edge).
 
+**Sound** (Settings, and two sliders on every call): the speaker or headset the
+customer is heard in and how loud; the microphone and how loud you are to them,
+with a bar that moves as you speak and **Check and set**, which listens for four
+seconds, sets the level and plays you back; where the phone rings, how loud and
+with which of five ringtones. An unplugged headset stays chosen: Windows' own
+device is used until it is back.
+
 **Phone only / Phone and Messages**: the button at the top of the phone makes
 the window small (one thing at a time, tabs at the bottom) or wide (both side
 by side).
@@ -80,12 +87,18 @@ or called, and the JobCount Phone installed on the same PC is not touched.
 
 ```powershell
 npm install
-npm run build          # Windows installer + portable EXE in dist/
+npm run build          # the Windows installer in dist/
 ```
 
-Give the installer to any shop PC. The installed shortcut runs
-`npm start` (no dev flag) so no DEV ribbon shows. User pairs against
-your production JobCount URL and calls start flowing.
+Give the installer to any shop PC: one double click, no questions; it installs
+for the person who runs it, in their own folder. They pair against your
+production JobCount URL and calls start flowing.
+
+**Updates**: Settings → Check now → Update. The phone closes, a small window shows
+the progress, and the new version opens where the old one was: the window's place,
+the tab, the conversation, a text not sent yet. It is refused while somebody is on
+the line. A PC that still has 1.1.0 in Program Files is asked by Windows once, to
+take that copy away.
 
 ### Switching a device between dev and prod
 
@@ -119,6 +132,7 @@ cleared and a fresh one is minted against the new server.
 - **renderer/app.js** is the softphone state machine. Twilio Voice SDK
   runs here alongside the call UI. **renderer/shell.js** is what stands
   around it: the tabs, Messages beside the phone, notices, unread counts.
+  **renderer/sound.js** is everything heard: devices, levels, the ring.
 - **messages/** shows the shop's web Messages and calendar in views of their
   own, with a browser profile of their own; `controller.js` says what the pages
   may do, `signIn.js` how the person's browser signs them in.
@@ -143,7 +157,7 @@ re-pair.
 
 ### USB phone / headset not heard
 Open **Settings** → pick the right microphone and speaker
-from the dropdowns. Yealink, Jabra, Plantronics USB phones all show up as
+(**Listen** and **Check and set** try them). Yealink, Jabra, Plantronics USB phones all show up as
 normal audio devices.
 
 ### Token expired / device revoked

@@ -5,7 +5,7 @@ main: D:\dev\jobcount-phone-desktop - every session works here; nothing runs fro
 checks: per turn `npm run check` (the real app on the demo shop, every part at once, half a minute, nothing appears on the screen) and a look at what changed; `npm run check:browser` when src/browserTab.js or the site's deskTabs.js changed (a Chrome window opens for ten seconds) · before a push also `npx electron-builder --win dir -c.directories.output=<a scratch folder>` and a start of what it made with `--user-data-dir=<another>`
 show: the app's own window on the demo shop (http://127.0.0.1:4110) · `npm run show` (`-- --fresh` from nothing; run it again after a change, it closes the one before; Messages sign in through this PC's browser on the demo's sign-in page: Rita, Sam or Mike)
 hot files: src/renderer/app.js, src/renderer/index.html, src/renderer/styles.css
-release: Settings > Publish Update in `npm run dev` (bumps, commits, tags v*, pushes; GitHub Actions builds the installer; a PC takes it when somebody presses Check now, then Install & Restart) - only at Dmytro's word
+release: Settings > Publish Update in `npm run dev` (bumps, commits, tags v*, pushes; GitHub Actions builds the installer; a PC takes it when somebody presses Settings > Check now, then Update) - only at Dmytro's word
 people: Dmytro; Claude Code sessions and Svit
 
 ## What it is
@@ -14,8 +14,13 @@ Electron: the shop's phone (Twilio Voice SDK) and its Messages in one window. A 
 that drops or doesn't ring is the worst thing this app can do.
 
 - `src/main.js`: the window, tray, menu, the device key (encrypted by Windows), updates.
-- `src/renderer/app.js`: the phone. Calls, hold, transfer, group, sound, reconnecting. `shell.js`: what stands around it
-  (the tabs, where Messages lie, the bar of a call, notices of new texts, unread counts).
+- `src/renderer/app.js`: the phone. Calls, hold, transfer, group, reconnecting. `shell.js`: what stands around it
+  (the tabs, where Messages lie, the bar of a call, notices of new texts, unread counts). `sound.js`: everything heard,
+  the devices, the levels, the ring; read its head before changing it.
+- Wide, the window is one: the phone at the left, the conversation in the middle, the people at the right, all on the
+  Phone tab (Dmytro, 2026-12-23). The Messages tab is the narrow window's.
+- `build/installer.nsh`: what the installer adds to electron-builder's own. The app lives in the person's own folder, so an
+  update asks Windows for nothing; the copy that 1.1.0 put into Program Files is taken away once.
 - `src/messages/`: Messages and the calendar, two web pages in views of their own. `controller.js` says what they may ask
   of the app, `signIn.js` how the person's browser signs them in; read their heads before changing either.
 - `src/browserTab.js`: quotes, work orders and customers open in the browser, in the tab that has them already.
@@ -40,6 +45,11 @@ that drops or doesn't ring is the worst thing this app can do.
   So the app asks through `session.fetch`, not through Node.
 - The Messages view lies OVER the window's page: nothing drawn in the page can stand on top of it. Words that must be
   seen while it is open go in the bar above it (`#messagesPane`).
+- Nothing about sound may be waited for on the way to "Online": Windows can take seconds to list the devices
+  (`npm run check` caught it, all the phones stayed offline). The ring is a file of the app and falls back to Windows' own
+  speaker.
+- Twilio's `speakerDevices.set([])` and, during a call, `unsetInputDevice()` are refused by the library: back to Windows'
+  own device is `"default"`. The microphone's level goes through its `addProcessor`, never through the call's insides.
 - `ipcMain` handlers go through `handle()` in main.js: they answer this app's own pages only. Keep it so: a web page
   lives in the app now.
 - The menu's Ctrl+R reloads Messages. Electron's ready-made menu reloads the window, and that drops the call.
