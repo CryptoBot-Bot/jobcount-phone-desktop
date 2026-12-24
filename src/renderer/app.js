@@ -434,7 +434,10 @@
   function showScreen(name) {
     Object.entries(screens).forEach(([k, el]) => { if (el) el.hidden = k !== name; });
     document.body.dataset.screen = name;
-    if (name === "phone") window.Shell?.start();
+    if (name === "phone") {
+      window.Shell?.start();
+      resumeAfterUpdate();
+    }
     else window.Shell?.stop();
   }
 
@@ -3679,8 +3682,8 @@ ${bar}\n`
         updatePill.hidden = false;
         updatePill.classList.remove("downloading");
         updatePill.classList.add("ready");
-        updatePillText.textContent = `Update ${payload.version || ""} ready`;
-        updatePill.title = "Click to install and restart.";
+        updatePillText.textContent = `Update to ${payload.version || ""}`;
+        updatePill.title = "The phone closes, updates itself and opens again where you were.";
       } else {
         // "idle", "checking", "up-to-date", "available", "error",
         // anything else — no pill. We only interrupt the agent's
@@ -3703,7 +3706,7 @@ ${bar}\n`
           case "up-to-date":  return "You're on the latest version.";
           case "available":   return `Update available: v${payload.version}. Downloading…`;
           case "downloading": return `Downloading v${payload.version || ""}… ${payload.percent || 0}%`;
-          case "ready":       return `Update v${payload.version} ready. Click Install & Restart.`;
+          case "ready":       return `v${payload.version} is here. Press Update: the phone closes, updates itself and opens again where you were.`;
           case "error":       return `Update check failed: ${payload.error || "unknown"}`;
           default:
             return _isDevMode
@@ -3718,34 +3721,39 @@ ${bar}\n`
     // Install button: shown only in prod when there's actually a
     // downloaded update. In dev it's never relevant.
     if (btnInstallUpdate) btnInstallUpdate.hidden = (_isDevMode || st !== "ready");
-    // Check button: hidden in dev too — publishing is the dev workflow.
-    if (btnCheckUpdates) btnCheckUpdates.style.display = _isDevMode ? "none" : "";
+    // One button at a time: Check now, then Update. Check is hidden in dev
+    // too — publishing is the dev workflow.
+    const busy = ["checking", "available", "downloading"].includes(st);
+    if (btnCheckUpdates) {
+      btnCheckUpdates.style.display = _isDevMode || st === "ready" ? "none" : "";
+      btnCheckUpdates.disabled = busy;
+      btnCheckUpdates.textContent = st === "checking" ? "Checking…" : busy ? `Downloading… ${payload.percent || 0}%` : "Check now";
+    }
   }
 
   if (btnCheckUpdates) {
     btnCheckUpdates.addEventListener("click", async () => {
       btnCheckUpdates.disabled = true;
-      try {
-        const r = await window.jobcountPhone.checkForUpdates();
-        if (!r.ok) renderUpdateState({ state: "error", error: r.error });
-      } finally {
-        setTimeout(() => { btnCheckUpdates.disabled = false; }, 1200);
-      }
+      const r = await window.jobcountPhone.checkForUpdates().catch((e) => ({ ok: false, error: e.message }));
+      if (!r.ok) renderUpdateState({ state: "error", error: r.error });
     });
   }
-  if (btnInstallUpdate) {
-    btnInstallUpdate.addEventListener("click", async () => {
-      btnInstallUpdate.disabled = true;
-      try { await window.jobcountPhone.installUpdateNow(); }
-      catch (e) { btnInstallUpdate.disabled = false; }
-    });
+  // One press: closes, updates, opens again (main.js app:install-update-now).
+  // Refused while somebody is on the line.
+  async function updateNow() {
+    btnInstallUpdate.disabled = updatePill.disabled = true;
+    const r = await window.jobcountPhone.installUpdateNow({ view: document.body.dataset.view }).catch((e) => ({ ok: false, error: e.message }));
+    btnInstallUpdate.disabled = updatePill.disabled = r.ok;
+    if (!r.ok) toast(r.error, "error", 5000);
   }
-  if (updatePill) {
-    updatePill.addEventListener("click", async () => {
-      if (updatePill.classList.contains("ready")) {
-        try { await window.jobcountPhone.installUpdateNow(); } catch {}
-      }
-    });
+  btnInstallUpdate?.addEventListener("click", updateNow);
+  updatePill?.addEventListener("click", () => { if (updatePill.classList.contains("ready")) updateNow(); });
+  // The first start after an update: the tab that was open.
+  async function resumeAfterUpdate() {
+    const r = await window.jobcountPhone.resumed?.().catch(() => null);
+    if (!r) return;
+    if (document.querySelector(`.tab-btn[data-tab="${CSS.escape(r.view || "")}"]`)) switchTab(r.view);
+    if (r.updatedTo) toast(`Updated to ${r.updatedTo}`, "success", 4000);
   }
 
   // Initialize the update subsystem in a deterministic order:

@@ -88,7 +88,8 @@ contextBridge.exposeInMainWorld("jobcountPhone", {
     return () => ipcRenderer.removeListener("app:update-state", listener);
   },
   checkForUpdates:   () => ipcRenderer.invoke("app:check-for-updates"),
-  installUpdateNow:  () => ipcRenderer.invoke("app:install-update-now"),
+  installUpdateNow:  (at) => ipcRenderer.invoke("app:install-update-now", at),
+  resumed:           () => ipcRenderer.invoke("app:resumed"),
   getUpdateState:    () => ipcRenderer.invoke("app:get-update-state"),
 
   // Messages and the calendar: the shop's web pages in views of their own beside

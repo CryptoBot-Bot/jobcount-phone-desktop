@@ -824,15 +824,43 @@ handle("app:check-for-updates", async () => {
   }
 });
 
-handle("app:install-update-now", () => {
+// One press: the app closes, a small window of the installer shows how far it
+// is, and the new version opens where this one was left (the window's place is
+// always kept; the tab, the conversation and a text not sent yet are kept for
+// this one start, see takeResume).
+handle("app:install-update-now", async (_evt, { view } = {}) => {
   if (!autoUpdater) return { ok: false, error: "Updater unavailable" };
+  if (_callActive || (groupWindow && !groupWindow.isDestroyed())) {
+    return { ok: false, error: "Somebody is on the line. Update when the call is over." };
+  }
   try {
-    // quitAndInstall() closes the app and relaunches after the installer.
+    const where = await messages.where();
+    const cfg = loadConfig();
+    cfg.resume = { at: Date.now(), from: app.getVersion(), view: String(view || ""), ...where };
+    saveConfig(cfg);
     autoUpdater.quitAndInstall(false, true);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e.message };
   }
+});
+
+const RESUME_FOR_MS = 10 * 60 * 1000;
+let _resumed = null;
+function takeResume() {
+  const cfg = loadConfig();
+  const r = cfg.resume;
+  if (!r) return;
+  delete cfg.resume;
+  saveConfig(cfg);
+  if (!(Date.now() - r.at < RESUME_FOR_MS)) return;
+  _resumed = { view: r.view, updatedTo: r.from !== app.getVersion() ? app.getVersion() : "" };
+  messages.resume(r);
+}
+handle("app:resumed", () => {
+  const r = _resumed;
+  _resumed = null;
+  return r;
 });
 
 handle("app:get-update-state", () => ({
@@ -1067,6 +1095,7 @@ function createMenu() {
 
 app.whenReady().then(() => {
   const menu = createMenu();
+  takeResume();
   createTray();
   createMainWindow();
   mainWindow.webContents.on("did-finish-load", () => {

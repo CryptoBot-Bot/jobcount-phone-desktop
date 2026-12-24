@@ -88,6 +88,8 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
   let state = { phase: "off", reason: "", waiting: false, person: "", calendar: "off", calendarReason: "", unread: 0, thread: null };
   let area = { x: 0, y: 0, width: 0, height: 0, visible: false, view: "messages" };
   let wanted = ""; // a conversation asked for before the page was up
+  let tried = ""; // the conversation the page is being opened on; asked for again if a sign-in or a silent server came first
+  let unsent = ""; // a text typed before an update and not sent: put back into its conversation
   let limit = null;
   let again = null;
   let misses = 0; // tries in a row the server didn't answer
@@ -109,6 +111,10 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
   const run = (js) => wc()?.executeJavaScript(`try{${js}}catch(e){};0`).catch(() => {});
 
   function set(next) {
+    if (tried && next.phase && next.phase !== "opening") {
+      if (next.phase !== "ready") wanted = wanted || tried;
+      tried = "";
+    }
     state = { ...state, ...next };
     if (state.phase !== "opening") clearTimeout(limit);
     clearTimeout(again);
@@ -352,6 +358,7 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
     try {
       const { name } = await going;
       remember(name);
+      profile().cookies.flushStore().catch(() => {}); // on the disk now: the next start is signed in
       state = { ...state, person: name };
       load();
       const win = getWindow(); // they were sent away from this window: bring them back to it
@@ -369,6 +376,7 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
     if (!view) build();
     const at = CONVERSATION.test(hash) ? hash : wanted || "#messages";
     wanted = "";
+    tried = at === "#messages" ? "" : at;
     set({ phase: "opening", reason: "", person: cfg.messagesPerson || "" });
     clearTimeout(limit);
     limit = setTimeout(() => {
@@ -412,6 +420,11 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
       case "thread":
         state.thread = m.open ? { phone: dialable(m.phone), name: String(m.name || "").slice(0, 80) } : null;
         tellShell({ type: "thread", thread: state.thread });
+        if (unsent && state.thread) {
+          const text = JSON.stringify(unsent);
+          unsent = "";
+          setTimeout(() => run(`var i=document.getElementById('smsInput');if(i&&!i.value){i.value=${text};i.dispatchEvent(new Event('input',{bubbles:true}))}`), 700);
+        }
         break;
       case "call": {
         const phone = dialable(m.phone);
@@ -463,7 +476,7 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
       view.webContents.close();
       view = null;
     }
-    wanted = "";
+    wanted = tried = unsent = "";
     remember("");
     await profile().clearStorageData().catch((e) => console.warn("[messages] sign-out:", e.message));
   }
@@ -472,6 +485,20 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
     state: () => state,
     look,
     go,
+    /** Before an update: the open conversation and what is typed there. resume() after it opens them again. */
+    async where() {
+      await profile().cookies.flushStore().catch(() => {});
+      if (state.phase !== "ready" || !state.thread) return {};
+      const at = parse(wc().getURL())?.hash || "";
+      const digits = state.thread.phone.replace(/\D/g, "").slice(-10);
+      const typed = await wc().executeJavaScript("(document.getElementById('smsInput')||{}).value||''").catch(() => "");
+      return { hash: at !== "#messages" && CONVERSATION.test(at) ? at : digits ? `#messages/p/${digits}` : "", unsent: String(typed).slice(0, 4000) };
+    },
+    resume({ hash, unsent: text }) {
+      if (!hash || !CONVERSATION.test(hash)) return;
+      wanted = hash;
+      unsent = String(text || "");
+    },
     /** Open Messages if they are not open yet (the window's page starts, and starts again after its nightly reload). */
     start() {
       if (state.phase === "off" || !view) load();
