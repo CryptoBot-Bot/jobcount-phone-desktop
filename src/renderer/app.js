@@ -199,8 +199,9 @@
       const data = await apiFetch("/phone-device/contacts");
       const list = Array.isArray(data?.contacts) ? data.contacts : [];
       _contactsCache = list;
+      _mechanics = Array.isArray(data?.mechanics) ? data.mechanics : [];
       _contactNameByPhone.clear();
-      for (const c of list) {
+      for (const c of [..._mechanics, ...list]) { // a mechanic who is a customer too goes by the customer's name, as in Messages
         for (const ph of [c.phone, c.phoneAlt]) {
           const k = _phoneKey(ph);
           if (k && k.length === 10 && c.name) _contactNameByPhone.set(k, c.name);
@@ -2356,7 +2357,8 @@ ${bar}\n`
     }
     let day = "";
     recentsList.innerHTML = rows.map((r) => {
-      const other = r.counterparty || (r.direction === "in" ? (r.from || "") : (r.to || ""));
+      const team = r.internal; // one of the shop's own devices was at the other end: { deviceId, label }
+      const other = team ? "" : r.counterparty || (r.direction === "in" ? (r.from || "") : (r.to || ""));
       const phone = formatPhone(other);
       const name = r.customerName || lookupContactName(other) || "";
       const how =
@@ -2370,9 +2372,9 @@ ${bar}\n`
       const head = d === day ? "" : `<div class="day">${esc(d)}</div>`;
       day = d;
       return head + personRow({
-        name: name || phone || "Unknown", number: other, customerId: r.customerId, cls: r.missed ? "missed" : "",
+        name: name || phone || "Unknown", number: other, customerId: r.customerId, cls: r.missed ? "missed" : "", device: team?.deviceId,
         // The arrow says which way it went; the words, whose number it is.
-        sub: `<span title="${how[1]}">${picture(how[0])}</span><span>${esc((name && phone ? phone : how[1]) + long)}</span>`,
+        sub: `<span title="${how[1]}">${picture(how[0])}</span><span>${esc((team ? `Team · ${how[1]}` : name && phone ? phone : how[1]) + long)}</span>`,
         when: at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
       });
     }).join("");
@@ -2399,15 +2401,16 @@ ${bar}\n`
     const two = (letters[0][0] + (letters.length > 1 ? letters[letters.length - 1][0] : "")).toUpperCase();
     return `<span class="tile named" style="background:${TILES[h % TILES.length]}">${esc(two)}</span>`;
   }
-  function personRow({ name, number, customerId, sub, when = "", cls = "" }) {
+  // `device`: one of the shop's own (Team), rung by its id; it has no number and no conversation.
+  function personRow({ name, number, customerId, sub, when = "", cls = "", device = "" }) {
     const can = _phoneKey(number).length === 10;
     return `
-      <div class="row ${cls}" ${number ? `data-number="${esc(number)}"` : ""} data-name="${esc(name)}" data-customer="${esc(customerId || "")}">
-        ${tile(name)}
+      <div class="row ${cls}" ${number ? `data-number="${esc(number)}"` : ""} data-name="${esc(name)}" data-customer="${esc(customerId || "")}" ${device ? `data-device="${esc(device)}"` : ""}>
+        ${device ? `<span class="tile">${picture("pc")}</span>` : tile(name)}
         <div class="row-info"><div class="row-name">${esc(name)}</div><div class="row-sub">${sub}</div></div>
         ${when ? `<div class="row-when">${esc(when)}</div>` : ""}
-        <button class="row-btn" data-do="text" title="Messages" aria-label="Messages with ${esc(name)}" ${can || customerId ? "" : "disabled"}>${picture("chat")}</button>
-        <button class="row-btn call-it" data-do="call" title="Call" aria-label="Call ${esc(name)}" ${number ? "" : "disabled"}>${picture("call")}</button>
+        ${device ? "" : `<button class="row-btn" data-do="text" title="Messages" aria-label="Messages with ${esc(name)}" ${can || customerId ? "" : "disabled"}>${picture("chat")}</button>`}
+        <button class="row-btn call-it" data-do="call" title="Call" aria-label="Call ${esc(name)}" ${number || device ? "" : "disabled"}>${picture("call")}</button>
       </div>`;
   }
   function onPersonRow(e) {
@@ -2415,7 +2418,10 @@ ${bar}\n`
     if (!row) return;
     const number = row.getAttribute("data-number");
     const what = e.target.closest("[data-do]")?.getAttribute("data-do");
-    if (what === "text") window.Shell?.openMessages({ customerId: row.getAttribute("data-customer"), phone: number });
+    const device = row.getAttribute("data-device");
+    if (device) {
+      if (what === "call") dialPeer({ _id: device, label: row.getAttribute("data-name") });
+    } else if (what === "text") window.Shell?.openMessages({ customerId: row.getAttribute("data-customer"), phone: number });
     else if (what === "call") placeCall(number, lookupContactName(number));
     else if (number) dialNumberFromTab(number);
   }
@@ -2435,6 +2441,8 @@ ${bar}\n`
   const contactsSearch = document.getElementById("contactsSearch");
   // The list the name map keeps fresh (refreshContactNameMap, every 5 minutes).
   let _contactsCache = [];
+  let _mechanics = [];
+  let _contactsWho = "customers"; // or "mechanics": the shop's own, to call them straight from here
   let _contactsShown = [];
   let _contactsAsked = 0;
   async function refreshContacts() {
@@ -2443,7 +2451,17 @@ ${bar}\n`
       contactsList.innerHTML = '<div class="empty">Loading…</div>';
       await refreshContactNameMap();
     }
+    document.getElementById("contactsWho").hidden = !_mechanics.length;
+    if (!_mechanics.length) _contactsWho = "customers";
     renderContacts(contactsSearch.value.trim());
+  }
+  for (const [id, who] of [["btnContactsCustomers", "customers"], ["btnContactsMechanics", "mechanics"]]) {
+    document.getElementById(id)?.addEventListener("click", () => {
+      _contactsWho = who;
+      document.getElementById("btnContactsCustomers").classList.toggle("is-selected", who === "customers");
+      document.getElementById("btnContactsMechanics").classList.toggle("is-selected", who === "mechanics");
+      renderContacts(contactsSearch.value.trim());
+    });
   }
   const contactMatches = (c, f, digits) =>
     c.name.toLowerCase().includes(f) ||
@@ -2453,7 +2471,9 @@ ${bar}\n`
     const f = (filter || "").toLowerCase();
     const digits = /[a-z]/i.test(f) ? "" : f.replace(/\D/g, "");
     const asked = ++_contactsAsked;
-    showContacts(f ? _contactsCache.filter((c) => contactMatches(c, f, digits)) : _contactsCache);
+    const all = _contactsWho === "mechanics" ? _mechanics : _contactsCache;
+    showContacts(f ? all.filter((c) => contactMatches(c, f, digits)) : all);
+    if (_contactsWho === "mechanics") return;
     // The server hands out the first 500 customers; a search asks it for the rest.
     if (f.length < 2 || _contactsCache.length < 500) return;
     try {
@@ -2474,7 +2494,7 @@ ${bar}\n`
     const from = contactsList.querySelectorAll(".row").length;
     const next = _contactsShown.slice(from, from + 60);
     if (next.length) contactsList.insertAdjacentHTML("beforeend", next.map((c) => personRow({
-      name: c.name, number: c.phone || c.phoneAlt, customerId: c.id, sub: `<span>${esc(formatPhone(c.phone || c.phoneAlt))}</span>`,
+      name: c.name, number: c.phone || c.phoneAlt, customerId: _contactsWho === "mechanics" ? "" : c.id, sub: `<span>${esc(formatPhone(c.phone || c.phoneAlt))}</span>`,
     })).join(""));
   }
   if (contactsSearch) {
@@ -2750,7 +2770,7 @@ ${bar}\n`
       groupInitContactList.innerHTML = '<div class="empty">Loading contacts…</div>';
       return;
     }
-    const matches = _contactsCache.filter((c) => {
+    const matches = [..._mechanics, ..._contactsCache].filter((c) => {
       if (!c.phone && !c.phoneAlt) return false;
       if (c.name && c.name.toLowerCase().includes(q)) return true;
       if (c.phone && c.phone.includes(q)) return true;

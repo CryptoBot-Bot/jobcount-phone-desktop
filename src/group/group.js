@@ -98,6 +98,7 @@
     if (cfg?.label) selfLabel.textContent = cfg.label;
 
     await refreshGroup();
+    ensureContactsLoaded().then(render); // the names of the numbers
 
     // Connect a socket subscription so the snapshot updates on every
     // server-side state change (participant ringing → connected →
@@ -248,7 +249,7 @@
             <div class="pr-info">
               <div class="pr-dot ${dotClass}"></div>
               <div class="pr-meta">
-                <div class="pr-name">${esc(p.label || "Device")}${isSelf ? " (you)" : ""}</div>
+                <div class="pr-name" title="${esc(p.phoneNumber ? fmtPhoneCompact(p.phoneNumber) : "")}">${esc(nameOf(p))}${isSelf ? " (you)" : ""}</div>
                 ${subText}
               </div>
               ${badge}
@@ -348,10 +349,18 @@
     if (_contactsCache.length) return;
     try {
       const data = await apiFetch("/phone-device/contacts");
-      _contactsCache = Array.isArray(data?.contacts) ? data.contacts : [];
+      _contactsCache = [...(data?.mechanics || []), ...(data?.contacts || [])];
     } catch (e) {
       console.warn("[group] contacts load failed:", e.message);
     }
+  }
+
+  // Whose number was dialled: the server knows it by the number alone.
+  const last10 = (v) => String(v || "").replace(/\D/g, "").slice(-10);
+  function nameOf(p) {
+    if (p.type === "agent" || !p.phoneNumber) return p.label || "Device";
+    const k = last10(p.phoneNumber), c = k.length === 10 && _contactsCache.find((x) => last10(x.phone) === k || last10(x.phoneAlt) === k);
+    return (c && c.name) || (last10(p.label) === k ? fmtPhoneCompact(p.phoneNumber) : p.label);
   }
 
   function fmtPhoneCompact(raw) {

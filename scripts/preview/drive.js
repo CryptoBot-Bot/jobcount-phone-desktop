@@ -59,7 +59,7 @@ async function launch({ port, env = {}, data = "", server = SERVER, args = [] } 
   const words = [];
   for (const s of [proc.stdout, proc.stderr]) s.on("data", (b) => words.push(String(b)));
   const targets = () => fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json(), () => []);
-  const find = async (test, ms = 15000) => {
+  const find = async (test, ms = 25000) => { // ten of them start at once, on a shop that has just started too
     const end = Date.now() + ms;
     for (;;) {
       const t = (await targets()).find((x) => x.type === "page" && test(x.url));

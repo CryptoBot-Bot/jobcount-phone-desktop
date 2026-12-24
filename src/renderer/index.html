@@ -190,6 +190,12 @@
 
       <!-- Contacts -->
       <div class="tab-panel" data-tab-panel="contacts" hidden>
+        <div class="tab-tools" id="contactsWho" hidden>
+          <div class="seg grow" role="group" aria-label="Whose numbers">
+            <button type="button" class="seg-opt is-selected" id="btnContactsCustomers">Customers</button>
+            <button type="button" class="seg-opt" id="btnContactsMechanics">Mechanics</button>
+          </div>
+        </div>
         <div class="tab-tools"><label class="search"><i data-icon="search"></i><input type="search" id="contactsSearch" class="field" placeholder="Name or number"></label></div>
         <div class="tab-body" id="contactsList"></div>
       </div>
@@ -211,7 +217,7 @@
           <div id="groupInitDevices" class="gis-list"></div>
           <h2>Numbers</h2>
           <div id="groupInitNumbers" class="gis-list"></div>
-          <label class="search"><i data-icon="search"></i><input type="search" id="groupInitContactSearch" class="field" placeholder="Add a customer by name or number" autocomplete="off"></label>
+          <label class="search"><i data-icon="search"></i><input type="search" id="groupInitContactSearch" class="field" placeholder="Add a customer or a mechanic by name" autocomplete="off"></label>
           <div id="groupInitContactList" class="gis-contact-list" hidden></div>
           <div class="gis-add-row"><input type="tel" id="groupInitNumInput" class="field" placeholder="Or type a number"><button class="btn soft small" id="btnGroupInitAddNum">Add</button></div>
           <button class="btn block" id="btnStartGroup" disabled>Start Group</button>

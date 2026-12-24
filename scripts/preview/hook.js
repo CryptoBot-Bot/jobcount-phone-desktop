@@ -91,6 +91,8 @@ function quiet() {
       this.setOpacity(0);
       this.setIgnoreMouseEvents(true);
       super.showInactive();
+      // A question of the page ("Kick this participant?") is a real window of Windows: here it is answered yes, unseen.
+      this.webContents.on("dom-ready", () => this.webContents.executeJavaScript("window.confirm = () => true; window.alert = () => {}; 0").catch(() => {}));
       this.webContents.on("console-message", (_e, _level, text) => {
         const m = /^\[front\] ([01])$/.exec(text);
         if (m) { front = m[1] === "1"; this.emit(front ? "focus" : "blur"); }

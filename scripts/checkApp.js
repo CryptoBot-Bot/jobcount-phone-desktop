@@ -2,7 +2,7 @@
 // scripts/checkApp.js
 //
 //   npm run check                    every part, at the same time (about half a minute)
-//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window | update | sound | channels
+//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window | update | sound | channels | team
 //
 // Runs the real app on the demo shop (scripts/preview) and goes through it as the person at the desk does: a call
 // rings, is answered, muted, put away; a customer writes; a booking is made and moved; someone signs in through the
@@ -474,7 +474,8 @@ PARTS.sound = async (port) => {
     await p.run('__theirs2 = new Audio(); __theirs2.srcObject = __line.audio.inputStream; __theirs2.play(); 0');
     ok((await p.run("__theirs2.volume")) === 0.4, "another headset during a call: the new player starts as loud as the last");
 
-    ok((await p.run('[...document.querySelectorAll("#ringtoneList .tone")].map((t) => t.dataset.name).join()')) === "Marimba,Crystal,Harp,Evening piano,Desk phone", "five rings to choose from");
+    ok((await p.run('[...document.querySelectorAll("#ringtoneList .tone")].map((t) => t.dataset.name).join()')) .startsWith("Desk phone,Marimba,Soviet telephone,Old rotary phone,Korobeiniki"), "the rings to choose from, the ones he likes first");
+    ok(await p.run("Promise.all([...document.querySelectorAll('#ringtoneList .tone')].map((t) => new Promise((r) => { const a = new Audio('../../assets/ringtones/' + t.dataset.tone + '.wav'); a.oncanplaythrough = () => r(a.duration > 3 && a.duration < 6.5); a.onerror = () => r(false); }))).then((l) => l.length === 12 && l.every(Boolean))"), "…every one of them is there and can be played");
     await p.run("window.__bells = []; { const was = HTMLAudioElement.prototype.setSinkId; HTMLAudioElement.prototype.setSinkId = function (id) { __bells.push([this, id]); return was.call(this, id) } }");
     const ringer = await pick("selectRinger", 2);
     await slide("ringerVolumeSlider", 0.7);
@@ -582,6 +583,67 @@ PARTS.channels = async (port) => {
     await m.until(by("yelp"), "Jim on Yelp", 12000);
     ok((await now()).red, "a number and texting on, but his last words are on Yelp: the box opens on Yelp");
     ok(!p.errors.length && !m.errors.length, "no errors in either page", [...p.errors, ...m.errors].slice(0, 3).join("\n        "));
+  } finally { await app.stop(); }
+};
+
+// The shop among itself: a call from one device to another, the mechanics in Contacts, a group call.
+PARTS.team = async (port) => {
+  const { SERVER } = require("./preview/drive");
+  const app = await launch({ port });
+  const p = app.phone;
+  try {
+    await p.until(online, "online", 15000);
+    const me = await p.run("jobcountPhone.getConfig().then((c) => c.deviceId)");
+    await fetch(`${SERVER}/__sandbox/team-call?to=${me}&seconds=42`, { method: "POST" });
+    await fetch(`${SERVER}/__sandbox/team-call?to=${me}`, { method: "POST" });
+    await p.run('PhoneApp.show("recents")');
+    const rows = 'document.querySelectorAll("#recentsList .row[data-device]")';
+    await p.until(`${rows}.length >= 2`, "the calls between devices");
+    const said = await p.run(`[...${rows}].slice(0, 2).map((r) => r.querySelector(".row-name").textContent + " | " + r.querySelector(".row-sub").textContent.trim())`);
+    ok(said[0] === "Bay 2 tablet | Team · Missed" && /^Bay 2 tablet \| Team · Incoming · 0?:?42/.test(said[1]) && !(await p.run('/Unknown/.test(document.getElementById("recentsList").textContent)')), "Recents: a call from another device of the shop has its name, and nobody is Unknown", said.join(" / "));
+    await p.run(`${rows}[0].querySelector("[data-do=call]").click()`);
+    await p.until(`${state} === "dialing"`, "calling back");
+    ok(/^client:device_[0-9a-f]{24}$/.test(await p.run(`${last}.parameters.To`)) && (await p.run(text("callTitle"))) === "Bay 2 tablet", "…and is called back as a device");
+    await p.run(press("btnHangup"));
+
+    await p.run('PhoneApp.show("contacts")');
+    await p.until(seen("btnContactsMechanics"), "the Mechanics tab");
+    await p.run(press("btnContactsMechanics"));
+    const people = '[...document.querySelectorAll("#contactsList .row-name")].map((r) => r.textContent).join()';
+    ok((await p.run(people)) === "Lena Torque,Mike Wrench", "Contacts: the mechanics in a tab of their own", await p.run(people));
+    await p.run('(() => { const s = document.getElementById("contactsSearch"); s.value = "mike"; s.dispatchEvent(new Event("input")) })()');
+    await p.until(`${people} === "Mike Wrench"`, "the search among them");
+    await p.run('document.querySelector("#contactsList [data-do=call]").click()');
+    await p.until(`${state} === "dialing"`, "calling Mike");
+    ok((await p.run(`${last}.parameters.To`)).endsWith("9195550301") && (await p.run(text("callTitle"))) === "Mike Wrench", "one press calls him, under his name");
+    await p.run(press("btnHangup"));
+    await p.run('(() => { const s = document.getElementById("contactsSearch"); s.value = ""; s.dispatchEvent(new Event("input")) })()');
+    await p.run(press("btnContactsCustomers"));
+    ok((await p.run('document.querySelectorAll("#contactsList .row").length')) >= 5, "Customers: back to them");
+
+    await p.run('PhoneApp.show("group")');
+    await p.until('document.querySelectorAll("#groupInitDevices .gis-item").length >= 2', "the devices to choose from");
+    await p.run('document.querySelector("#groupInitDevices .gis-item").classList.remove("offline"); document.querySelector("#groupInitDevices .gis-item").click()');
+    await p.run('(() => { const s = document.getElementById("groupInitContactSearch"); s.value = "wrench"; s.dispatchEvent(new Event("input")) })()');
+    await p.until('document.querySelectorAll("#groupInitContactList .gis-contact-row").length === 1', "Mike in the search");
+    await p.run('document.querySelector("#groupInitContactList .gis-contact-row").click()');
+    for (const n of ["9195550199"]) await p.run(`(() => { document.getElementById("groupInitNumInput").value = "${n}"; document.getElementById("btnGroupInitAddNum").click() })()`);
+    ok(await p.run('!document.getElementById("btnStartGroup").disabled'), "a group: a device and two numbers chosen");
+    await p.run(press("btnStartGroup"));
+    const g = await app.find((u) => /group\/index\.html/.test(u));
+    const line = (who) => `(() => { const r = [...document.querySelectorAll(".participant-row")].find((x) => x.textContent.replace(/\\D/g, "").includes("${who}") || x.textContent.includes("${who}")); return r ? r.className + "|" + [...r.querySelectorAll("button")].map((b) => b.textContent).join() : "" })()`;
+    await g.until(`/state-ringing/.test(${line("Mike Wrench")})`, "the number rings");
+    ok(true, "the group's window opens, Mike is being called, under his name");
+    await g.until(`/state-connected/.test(${line("(you)")}) && /state-connected/.test(${line("Mike Wrench")})`, "both on the line", 9000);
+    ok(true, "they pick up: green, with Mute and Kick");
+    await g.until(`/state-hungup/.test(${line("9195550199")}) && /Redial/.test(${line("9195550199")})`, "the one who doesn't answer", 9000);
+    ok(true, "the number that doesn't answer: red, with Redial, not \"Calling…\" for good");
+    await g.run(`[...document.querySelectorAll(".participant-row")].find((x) => x.textContent.includes("Mike Wrench")).querySelector("[data-action=mute]").click()`);
+    await g.until(`/state-muted/.test(${line("Mike Wrench")})`, "muted");
+    await g.run(`[...document.querySelectorAll(".participant-row")].find((x) => x.textContent.includes("Mike Wrench")).querySelector("[data-action=kick]").click()`);
+    await g.until(`${line("Mike Wrench")} === "" || /state-hungup/.test(${line("Mike Wrench")})`, "out");
+    ok(true, "Mute mutes, Kick takes them out");
+    ok(!p.errors.length && !g.errors.length, "no errors in either window", [...p.errors, ...g.errors].slice(0, 3).join("\n        "));
   } finally { await app.stop(); }
 };
 
