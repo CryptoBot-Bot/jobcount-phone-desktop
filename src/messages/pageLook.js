@@ -17,6 +17,10 @@ const A = "html.jc-phone-app ";
 const LOAD = "@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Barlow+Condensed:wght@600;700&display=swap');";
 const avatars = L.tiles.map((t, i) => `${A}.conv-row:nth-child(${L.tiles.length}n+${i + 1}) .conv-avatar{background:${t}!important}`).join("");
 
+// The list of people takes this part of the whole window; its edge can be dragged (EDGE), and the app keeps it.
+const LIST_SHARE = 0.25;
+const BESIDE = 470; // the tabs and the phone, which stand outside the page
+
 const HEAD = 79; // the title and its band: the same height as in the phone's half of the window (styles.css .pane-head)
 
 const MESSAGES = `
@@ -63,7 +67,8 @@ ${A}.conv-row .conv-name{grid-row:1;grid-column:1/-1;margin-right:72px!important
 ${A}.conv-row .conv-when{position:absolute;right:0;top:4px;margin:0!important}
 ${A}.conv-row .conv-preview{grid-row:2;grid-column:1}
 ${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill,.conv-unread-badge){grid-row:2;margin:0!important}
-${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill){display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0!important;border-radius:4px!important;font-size:0!important}
+${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill){display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 5px!important;border-radius:4px!important;font-size:10px!important}
+${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill):has(.bi){width:20px;padding:0!important;font-size:0!important}
 ${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill) .bi{font-size:12px!important;margin:0!important}
 ${A}#aiRobot .air-bot{border-radius:8px!important;box-shadow:0 8px 22px rgba(8,12,24,.28)!important}
 
@@ -85,6 +90,15 @@ ${A}#smsMessageList{background:${L.bg}!important;padding:12px 16px!important}
 ${A}.chat-bubble{font-size:15px!important;line-height:1.4;padding:9px 14px!important;border-radius:6px!important}
 ${A}.chat-bubble-me{background:${L.slab}!important;color:${L.onAccent}!important;border-bottom-right-radius:0!important}
 ${A}.chat-bubble-them{background:${L.panel}!important;color:${L.text}!important;border-bottom-left-radius:0!important;box-shadow:none!important;-webkit-user-select:text!important;user-select:text!important}
+/* Yelp, Instagram, Facebook keep their own colours: nobody takes one for a text (owner, 2026-12-23) */
+${A}.chat-bubble.is-yelp.chat-bubble-me{background:#C4262E!important}
+${A}.chat-bubble.is-yelp.chat-bubble-them{background:#FFF0F0!important;border:0!important;border-left:4px solid #C4262E!important}
+${A}.chat-bubble.is-ig.chat-bubble-me{background:linear-gradient(135deg,#833AB4,#C13584 60%,#D62F6B)!important}
+${A}.chat-bubble.is-ig.chat-bubble-them{background:#FCEFF7!important;border:0!important;border-left:4px solid #C13584!important}
+${A}.chat-bubble.is-ig.is-fb.chat-bubble-me{background:#0A5FE0!important}
+${A}.chat-bubble.is-ig.is-fb.chat-bubble-them{background:#ECF3FF!important;border-left-color:#0866FF!important}
+${A}.chat-yelp-tag{font-size:11px!important;padding:1px 6px!important}
+${A}.chat-timestamp:has(.chat-yelp-tag){opacity:1!important}
 ${A}.chat-bubble-them.is-unread{box-shadow:0 0 0 2px ${L.accent}!important}
 ${A}.chat-bubble-them a{color:${L.link}!important}
 ${A}.chat-timestamp{font-size:11.5px!important;opacity:.78!important}
@@ -95,6 +109,9 @@ ${A}#smsForm .btn-light{background:${L.bg}!important;color:${L.link}!important;b
 ${A}#smsInput{background:#fff!important;color:${L.text}!important;border:2px solid ${L.rule}!important;border-radius:6px!important;min-height:42px;padding:8px 14px!important;line-height:22px!important;box-shadow:none!important}
 ${A}#smsInput::placeholder{color:${L.soft}!important}
 ${A}#btnSmsSend{background:${L.slab}!important;color:${L.onAccent}!important;border:0!important;border-radius:6px!important}
+${A}#btnSmsSend.is-yelp{background:#C4262E!important}
+${A}#btnSmsSend.is-ig{background:#C13584!important}
+${A}#btnSmsSend.is-ig.is-fb{background:#0866FF!important}
 ${A}.btn-primary,${A}.aiw-go,${A}.nq-btn.is-primary,${A}.sp-btn.is-primary{background:${L.slab}!important;border-color:transparent!important;color:${L.onAccent}!important;box-shadow:none!important}
 ${A}.btn-primary:disabled{opacity:.5}
 ${A}.vp-option{border-radius:6px!important;background:${L.bg}!important;border:0!important}
@@ -117,7 +134,11 @@ ${A}.modal-content{border-radius:6px!important}
 
 /* wide enough for two: the conversation, and the list of people at its right */
 @media (min-width:721px){
-${A}{--jc-list:300px}
+${A}{--jc-share:${LIST_SHARE};--jc-list:clamp(300px,calc(var(--jc-share)*(100vw + ${BESIDE}px)),calc(100vw - 420px))}
+#jcEdge{position:fixed;top:0;bottom:0;right:calc(var(--jc-list) - 5px);width:10px;z-index:1036;cursor:col-resize;touch-action:none}
+#jcEdge::after{content:'';position:absolute;top:0;bottom:0;left:3px;width:4px;background:${L.accent};opacity:0;transition:opacity .12s}
+#jcEdge:hover::after,html.jc-dragging #jcEdge::after{opacity:1}
+html.jc-dragging,html.jc-dragging *{cursor:col-resize!important;user-select:none!important}
 ${A}body>main.container,${A}body>main{max-width:none!important;width:100%!important;padding:0!important;margin:0!important}
 ${A}.sb-shell{display:block!important;min-height:0!important}
 ${A}.sb-main{padding:0!important;min-height:0!important}
@@ -137,8 +158,31 @@ ${A}#aiRobot{left:auto!important;right:16px!important;top:20px!important;bottom:
 ${A}#aiRobot .air-bot{width:42px!important;height:42px!important;font-size:20px!important;animation:none!important;box-shadow:none!important}
 ${A}#aiRobot .air-bot-panel{left:auto!important;right:0!important;top:52px!important;bottom:auto!important}
 }
-@media (min-width:980px){${A}{--jc-list:340px}}
+@media (max-width:720.98px){#jcEdge{display:none}}
 `;
+
+// The edge between the conversation and the people: dragged, the list is wider or narrower; pressed twice, as it was.
+// The page only shows it; the app keeps the width (controller.js "list").
+const EDGE = `(function(){
+function start(){
+  if(!document.querySelector('.sb-msg-grid')||document.getElementById('jcEdge'))return;
+  var root=document.documentElement,e=document.createElement('div');
+  e.id='jcEdge';e.title='Drag to make the list wider or narrower. Double-click: as it was';
+  var set=function(s){root.style.setProperty('--jc-share',String(s))};
+  var tell=function(s){try{window.ReactNativeWebView.postMessage(JSON.stringify({type:'list',share:s}))}catch(x){}};
+  e.addEventListener('pointerdown',function(d){
+    if(d.button)return;
+    d.preventDefault();e.setPointerCapture(d.pointerId);root.classList.add('jc-dragging');
+    var s=null;
+    function move(m){s=Math.min(.6,Math.max(.1,(window.innerWidth-m.clientX)/(window.innerWidth+${BESIDE})));set(s)}
+    function up(){e.removeEventListener('pointermove',move);e.removeEventListener('pointerup',up);e.removeEventListener('pointercancel',up);root.classList.remove('jc-dragging');if(s!==null)tell(s)}
+    e.addEventListener('pointermove',move);e.addEventListener('pointerup',up);e.addEventListener('pointercancel',up);
+  });
+  e.addEventListener('dblclick',function(){set(${LIST_SHARE});tell(0)});
+  document.body.appendChild(e);
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+})();`;
 
 // The shop's calendar (jobcount views/mechanic-manager/bookings.ejs), without the site around it, under the same head
 // as the rest of the window. What is a colour of meaning there (confirmed, showed up, who booked) stays its own.
@@ -177,6 +221,7 @@ const DRESSED = `(function(){function done(){document.documentElement.classList.
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',done);else done();setTimeout(done,4000)})();`;
 
 module.exports = {
-  messagesLook: put(LOAD + MESSAGES, "jc-app-look"),
+  /** `share`: the list's part of the window, as the person left it (0: ours). */
+  messagesLook: (share) => put(LOAD + MESSAGES.replace(`--jc-share:${LIST_SHARE}`, `--jc-share:${share > 0 ? share : LIST_SHARE}`), "jc-app-look") + EDGE,
   calendarLook: put(LOAD + CALENDAR, "jc-app-look") + DRESSED,
 };

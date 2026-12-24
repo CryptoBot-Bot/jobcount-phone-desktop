@@ -69,6 +69,8 @@ app.whenReady().then(async () => {
         { type: "separator" },
         { label: "Maria writes", click: () => text(0, "I'm five minutes away!") },
         { label: "Priya writes", click: () => text(2, "Is Friday morning still ok?") },
+        { label: "Cam writes on Yelp", click: () => post("/__sandbox/yelp-in?who=cam&body=" + encodeURIComponent("Can I come at one instead?")).catch(() => {}) },
+        { label: "Cam writes by text", click: () => text(5, "One more thing: do you do alignments?") },
         { label: "Fill the shop: 90 more conversations", click: () => post("/__sandbox/busy") },
       ],
     }]);

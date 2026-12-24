@@ -79,9 +79,10 @@ async function saveFile(win, { name, data }) {
  * @param {() => Electron.BrowserWindow | null} o.getWindow
  * @param {() => { serverUrl?: string, shopId?: string, shopName?: string, prefs?: { zoom?: number } }} o.getConfig
  * @param {(person: string) => void} o.remember     who signed in, for the next start
+ * @param {(key: string, value: any) => void} o.keep  a setting of the window (config.prefs)
  * @param {(event: object) => void} o.tellShell   what the window's own page should know
  */
-function createMessages({ getWindow, getConfig, remember, tellShell }) {
+function createMessages({ getWindow, getConfig, remember, keep, tellShell }) {
   let view = null;
   let calendar = null; // { view, phase, hiddenAt }
   let home = null; // { origin, page, calendar } of the shop this PC is paired with
@@ -395,7 +396,7 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
     if (calendar && e.sender === calendar.view.webContents) return void (e.returnValue = pageWatch(true) + calendarLook);
     if (!wc() || e.sender !== wc()) return void (e.returnValue = "");
     wasLooking = looking();
-    e.returnValue = pageWatch(wasLooking) + messagesLook;
+    e.returnValue = pageWatch(wasLooking) + messagesLook(Number((getConfig().prefs || {}).listShare) || 0);
   });
 
   ipcMain.on("messages:page", (e, raw) => {
@@ -433,6 +434,9 @@ function createMessages({ getWindow, getConfig, remember, tellShell }) {
       }
       case "open":
         follow(String(m.url || ""));
+        break;
+      case "list": // the edge of the list was dragged
+        keep("listShare", m.share >= 0.1 && m.share <= 0.6 ? Math.round(m.share * 1000) / 1000 : 0);
         break;
       case "copy":
         clipboard.writeText(String(m.text || "").slice(0, 20000));

@@ -2,7 +2,7 @@
 // scripts/checkApp.js
 //
 //   npm run check                    every part, at the same time (about half a minute)
-//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window | update | sound
+//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window | update | sound | channels
 //
 // Runs the real app on the demo shop (scripts/preview) and goes through it as the person at the desk does: a call
 // rings, is answered, muted, put away; a customer writes; a booking is made and moved; someone signs in through the
@@ -126,6 +126,21 @@ const PARTS = {
       ok(true, "the message button beside a customer opens their conversation");
       const side = await m.run("(() => { const w = document.querySelector('.fleet-win[data-channel=sms]').getBoundingClientRect(), l = document.querySelector('.sb-msg-side').getBoundingClientRect(); return { list: l.left, chat: w.right, left: w.left, right: innerWidth - l.right, top: w.top, bottom: innerHeight - w.bottom } })()");
       ok(Math.abs(side.list - side.chat) <= 1 && [side.left, side.right, side.top, side.bottom].every((v) => Math.abs(v) < 1), "the conversation in the middle, the people at the right, edge to edge", JSON.stringify(side));
+
+      const rows = await m.run("(() => [...document.querySelectorAll('.conv-row :is(.conv-yelp-pill,.conv-ai-pill)')].map((s) => { const i = s.querySelector('.bi'), r = s.getBoundingClientRect(); return { is: s.title.slice(0, 24), seen: i ? getComputedStyle(i, '::before').content !== 'none' && i.getBoundingClientRect().width > 6 : parseFloat(getComputedStyle(s).fontSize) > 8, w: r.width } }))()");
+      ok(rows.length >= 4 && rows.every((r) => r.seen) && rows.some((r) => /No customer/.test(r.is)) && rows.some((r) => /Yelp/.test(r.is)), "the small signs beside a name: Yelp, no profile, Instagram: none is an empty square", JSON.stringify(rows));
+      const list = () => m.run("document.querySelector('.sb-msg-side').getBoundingClientRect().width");
+      const whole = await p.run("innerWidth"), quarter = await list();
+      ok(Math.abs(quarter - Math.max(300, whole / 4)) < 6, `the people take a quarter of the window: ${Math.round(quarter)} of ${whole}`);
+      const edge = await m.run("(() => { const r = document.getElementById('jcEdge').getBoundingClientRect(); return { x: r.x + r.width / 2, y: 300 } })()");
+      const mouse = (type, x) => m.send("Input.dispatchMouseEvent", { type, x, y: edge.y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+      await mouse("mousePressed", edge.x); await mouse("mouseMoved", edge.x - 25); await mouse("mouseMoved", edge.x - 50); await mouse("mouseReleased", edge.x - 50);
+      const wider = await list();
+      await wait(200);
+      ok(wider - quarter > 35 && (await p.run("jobcountPhone.getPrefs().then((x) => x.listShare)")) > 0.25, `its edge dragged: ${Math.round(wider)}, and it is kept`);
+      ok((await m.run("(() => { const c = document.querySelector('.fleet-win[data-channel=sms]').getBoundingClientRect(), l = document.querySelector('.sb-msg-side').getBoundingClientRect(); return Math.abs(c.right - l.left) })()")) < 1.5, "…the conversation gives it the room");
+      await m.run("document.getElementById('jcEdge').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+      ok(Math.abs((await list()) - quarter) < 1, "pressed twice: as it was");
 
       await p.run('console.log("[front] 0")');
       await wait(200);
@@ -510,6 +525,65 @@ function voice(db) {
   s.forEach((v, i) => b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v * up)) * 32000), 44 + i * 2));
   return b;
 }
+
+// By which way the next message goes: the way the conversation went last (Dmytro, 2026-12-23).
+PARTS.channels = async (port) => {
+  const { SERVER } = require("./preview/drive");
+  const app = await launch({ port });
+  const p = app.phone;
+  const post = (where) => fetch(SERVER + where, { method: "POST" });
+  try {
+    await p.until(messagesAre("Signed in"), "Messages", 15000);
+    const m = await app.messages();
+    await m.until("window.JCPhoneApp && document.querySelector('.conv-row')", "the chats");
+    const open = async (phone, name) => { await p.run(`Shell.openMessages({ phone: "${phone}" })`); await m.until(`document.getElementById('smsHeaderName').textContent.includes('${name}') && document.querySelector('.jcp-pills:not([hidden]) [data-jcp-pill=channel]')`, name + "'s chat"); await wait(300); };
+    const now = () => m.run("(() => { const b = document.querySelector('[data-jcp-pill=channel]'), s = document.getElementById('btnSmsSend'); return { by: __jcChat.sendInfo().channel, says: b.textContent.trim(), warn: b.classList.contains('is-warn'), send: s.title, red: s.classList.contains('is-yelp') } })()");
+    const by = (c) => `__jcChat.sendInfo().channel === '${c}'`;
+    const type = async (words) => { await m.run("document.getElementById('smsInput').focus()"); await m.send("Input.insertText", { text: words }); };
+    const mark = Date.now().toString(36) + port;
+
+    await open("+19195550188", "Cam");
+    let n = await now();
+    // the demo shop remembers earlier runs: Cam starts from a text of hers
+    await post(`/__sandbox/text-in?who=5&body=${encodeURIComponent("Text " + mark)}`);
+    await m.until(`document.body.textContent.includes('Text ${mark}') && ${by("sms")}`, "her text", 12000);
+    n = await now();
+    ok(n.by === "sms" && n.says === "Text" && !n.red, "wrote on Yelp, gave a number, the last words are texts: the box writes a text", JSON.stringify(n));
+    const looks = await m.run("(() => { const c = (s) => { const e = document.querySelector(s); return e && getComputedStyle(e).backgroundImage + getComputedStyle(e).backgroundColor }; return { yelpMe: c('.chat-bubble-me.is-yelp'), textMe: c('.chat-bubble-me:not(.is-yelp)'), yelpThem: c('.chat-bubble-them.is-yelp:not(.is-request)'), textThem: c('.chat-bubble-them:not(.is-yelp)'), tags: [...document.querySelectorAll('.chat-bubble')].filter((b) => !b.querySelector('.chat-yelp-tag')).length } })()");
+    ok(looks.yelpMe !== looks.textMe && looks.yelpThem !== looks.textThem && looks.yelpMe && looks.textMe && looks.tags === 0, "in the conversation Yelp and texts differ in colour, and every message says which it is", JSON.stringify(looks));
+
+    await post(`/__sandbox/yelp-in?who=cam&body=${encodeURIComponent("Yelp " + mark)}`);
+    await m.until(by("yelp"), "Yelp", 12000);
+    n = await now();
+    ok(n.says === "Yelp" && n.red && n.send === "Send on Yelp", "she writes on Yelp again: the open box moves to Yelp by itself, and Send is red", JSON.stringify(n));
+    await type("On Yelp " + mark);
+    await m.run("document.getElementById('btnSmsSend').click()");
+    await m.until(`[...document.querySelectorAll('.chat-bubble-me.is-yelp')].some((b) => b.textContent.includes('On Yelp ${mark}'))`, "the answer on Yelp", 12000);
+    ok((await now()).by === "yelp", "the answer goes to Yelp, and the box stays there");
+
+    await type("Half a sent");
+    await post(`/__sandbox/text-in?who=5&body=${encodeURIComponent("Again " + mark)}`);
+    await m.until(`document.body.textContent.includes('Again ${mark}') && /new on/.test(document.querySelector('[data-jcp-pill=channel]').textContent)`, "the news", 12000);
+    n = await now();
+    ok(n.by === "yelp" && n.warn, "a text comes while something is being written for Yelp: nothing moves under the words, and it says so: " + n.says, JSON.stringify(n));
+    await m.run("(() => { const i = document.getElementById('smsInput'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) })()");
+    await m.until(by("sms"), "text once the box is empty", 12000);
+    ok(true, "the box empty again: it follows her to texts");
+
+    await m.run("document.querySelector('#yelpChannelBar [data-ych=yelp]').click()");
+    await wait(5000); // over a poll of the page
+    ok((await now()).by === "yelp", "picked by hand: it holds until the next message");
+    await post(`/__sandbox/text-in?who=5&body=${encodeURIComponent("Third " + mark)}`);
+    await m.until(`document.body.textContent.includes('Third ${mark}') && ${by("sms")}`, "her next text", 12000);
+    ok(true, "…and lets go with it");
+
+    await post(`/__sandbox/yelp-in?who=jim&body=${encodeURIComponent("Jim " + mark)}`);
+    await open("+19195550189", "Jim");
+    await m.until(by("yelp"), "Jim on Yelp", 12000);
+    ok((await now()).red, "a number and texting on, but his last words are on Yelp: the box opens on Yelp");
+    ok(!p.errors.length && !m.errors.length, "no errors in either page", [...p.errors, ...m.errors].slice(0, 3).join("\n        "));
+  } finally { await app.stop(); }
+};
 
 const only = process.argv[2];
 (async () => {

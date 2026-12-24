@@ -131,6 +131,11 @@ const messages = createMessages({
     cfg.messagesPerson = person;
     saveConfig(cfg);
   },
+  keep: (key, value) => {
+    const cfg = loadConfig();
+    cfg.prefs = { ...(cfg.prefs || {}), [key]: value };
+    saveConfig(cfg);
+  },
   tellShell: (event) => {
     if (event.type === "state" || event.type === "unread") showUnread(event.count ?? event.unread ?? 0);
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("messages:event", event);
