@@ -127,8 +127,9 @@
         </div>
 
         <div class="call-sound">
-          <label id="micGainInline" class="mini-slider" hidden title="How loud they hear you"><i data-icon="mic"></i><input type="range" id="micGainSliderInline" min="0.5" max="2" step="0.05" value="1"><code id="micGainValueInline">1.00×</code></label>
-          <label id="speakerVolInline" class="mini-slider" hidden title="How loud you hear them"><i data-icon="volume"></i><input type="range" id="speakerVolSliderInline" min="0" max="1" step="0.05" value="1"><code id="speakerVolValueInline">100%</code></label>
+          <label class="mini-slider" title="How loud you hear them"><i data-icon="volume"></i><span>Their voice</span><input type="range" id="speakerVolSliderInline" min="0" max="1" step="0.05" value="1"><code id="speakerVolValueInline">100%</code></label>
+          <label class="mini-slider" title="How loud they hear you"><i data-icon="mic"></i><span>Your mic</span><input type="range" id="micGainSliderInline" min="0.2" max="3" step="0.05" value="1"><code id="micGainValueInline">100%</code></label>
+          <button id="btnCallSound" title="Choose the headset, the speaker, the microphone" aria-label="Choose the headset, the speaker, the microphone"><i data-icon="gear"></i></button>
         </div>
         <button id="btnHangup" class="slab hang wide" disabled><i data-icon="call"></i><span>End call</span></button>
       </section>
@@ -231,24 +232,29 @@
           <label class="check"><input type="checkbox" id="checkNotices" checked><span>Show a notice in the corner of the screen when a customer writes</span></label>
           <label class="check"><input type="checkbox" id="checkAskFirst"><span>Ask "Send to …?" before a text goes out</span></label>
 
-          <h2>Sound</h2>
-          <label class="set" for="selectMicrophone">Microphone</label>
-          <select id="selectMicrophone" class="field"></select>
-          <label class="set" for="micGainSlider">Microphone level</label>
-          <div class="slider-row"><input type="range" id="micGainSlider" min="0.5" max="2" step="0.05" value="1"><code id="micGainValue">1.00×</code></div>
-          <label class="set" for="selectSpeaker">Speaker for calls</label>
-          <select id="selectSpeaker" class="field"></select>
-          <label class="set" for="speakerVolumeSlider">Call volume</label>
+          <h2 id="soundTop">You hear the customer</h2>
+          <label class="set" for="selectSpeaker">Speaker or headset</label>
+          <div class="with-btn"><select id="selectSpeaker" class="field"></select><button class="btn soft small" id="btnTestSpeaker" type="button">Listen</button></div>
+          <label class="set" for="speakerVolumeSlider">Their voice</label>
           <div class="slider-row"><input type="range" id="speakerVolumeSlider" min="0" max="1" step="0.05" value="1"><code id="speakerVolumeValue">100%</code></div>
 
-          <h2>Ringing</h2>
-          <label class="set" for="selectRinger">Rings through</label>
+          <h2>The customer hears you</h2>
+          <label class="set" for="selectMicrophone">Microphone</label>
+          <select id="selectMicrophone" class="field"></select>
+          <label class="set" for="micGainSlider">Your voice</label>
+          <div class="slider-row"><input type="range" id="micGainSlider" min="0.2" max="3" step="0.05" value="1"><code id="micGainValue">100%</code></div>
+          <div class="meter" id="micMeter" role="img" aria-label="How loud you are now"><i></i></div>
+          <div class="with-btn check-mic"><button class="btn soft small" id="btnCheckMic" type="button">Check and set</button><span id="micSays" class="hint" aria-live="polite"></span></div>
+          <div class="hint">Speak as you do on a call: the bar should reach the green part. "Check and set" listens for four seconds, sets the level, and plays you as the customer hears you.</div>
+
+          <h2>The phone rings</h2>
+          <label class="set" for="selectRinger">Speaker or headset</label>
           <select id="selectRinger" class="field"></select>
-          <div class="hint">Desk speakers here, if the headset is unplugged between calls.</div>
-          <label class="set" for="selectRingtone">Ringtone</label>
-          <div class="with-btn"><select id="selectRingtone" class="field"></select><button class="btn soft small" id="btnPreviewRingtone" type="button">Listen</button></div>
-          <label class="set" for="ringerVolumeSlider">Ringer volume</label>
+          <div class="hint">A speaker of the PC here, if the headset lies on the desk between calls.</div>
+          <label class="set" for="ringerVolumeSlider">How loud</label>
           <div class="slider-row"><input type="range" id="ringerVolumeSlider" min="0" max="1" step="0.05" value="1"><code id="ringerVolumeValue">100%</code></div>
+          <div class="set">Ringtone</div>
+          <div id="ringtoneList" class="tones" role="radiogroup" aria-label="Ringtone"></div>
 
           <h2>Update</h2>
           <div class="update-status" id="updateStatus"></div>
@@ -329,6 +335,7 @@
 
   <script src="../shared/icons.js"></script>
   <script src="shell.js"></script>
+  <script src="sound.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

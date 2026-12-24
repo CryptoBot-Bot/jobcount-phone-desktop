@@ -125,9 +125,12 @@ h1 { margin: 0; font: 700 40px/40px var(--big-font); text-transform: uppercase; 
 .slab.hang:hover:not(:disabled), .slab.answer:hover:not(:disabled) { filter: brightness(1.1); background: var(--hang); }
 .slab.answer:hover:not(:disabled) { background: var(--spark); }
 .slab.wide { width: 100%; height: 52px; margin-top: 7px; }
-.call-sound { display: flex; gap: 14px; margin-top: 9px; }
-.mini-slider { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 14px; color: rgba(255, 255, 255, .84); }
+.call-sound { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; margin-top: 9px; }
+.mini-slider { min-width: 0; height: 27px; display: flex; align-items: center; gap: 7px; font-size: 14px; color: rgba(255, 255, 255, .84); }
 .mini-slider input { flex: 1; min-width: 0; accent-color: var(--spark); }
+.mini-slider span { width: 74px; font-size: 13.5px; font-weight: 600; }
+#btnCallSound { grid-area: 1 / 2 / 3; width: 40px; height: 46px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r); background: var(--dim); color: #fff; font-size: 15px; }
+#btnCallSound:hover { background: var(--dim-over); }
 .mini-slider code { width: 38px; text-align: right; font: 600 12px/1 var(--text-font); font-variant-numeric: tabular-nums; }
 
 .transfer { margin-top: 10px; padding: 10px; border-radius: var(--r); background: rgba(20, 15, 50, .5); }
@@ -265,6 +268,17 @@ body.on-call .keypad { height: 206px; }
 .slider-row { display: flex; align-items: center; gap: 10px; }
 .slider-row input { flex: 1; }
 .slider-row code { width: 48px; text-align: right; font: 600 14px/1 var(--text-font); font-variant-numeric: tabular-nums; }
+/* how loud the microphone is now: quiet, right, too loud */
+.meter { --level: 0; position: relative; height: 14px; margin-top: 8px; border-radius: 4px; overflow: hidden; background: linear-gradient(90deg, #C9BFD4 0 50%, #2FA38F 50% 86%, #E0315A 86%); }
+.meter i { position: absolute; inset: 0 0 0 calc(var(--level) * 100%); background: var(--panel); opacity: .86; }
+.meter.off { opacity: .4; }
+.check-mic { margin-top: 10px; }
+.tab-body .check-mic .hint { margin: 0; color: var(--text); }
+.tones { display: grid; gap: 6px; }
+.tone { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 5px 6px 5px 12px; border-radius: var(--r); background: var(--panel); font-weight: 600; cursor: pointer; }
+.tone span { flex: 1; }
+.tone input { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
+.tone.selected { box-shadow: inset 0 0 0 2px var(--accent); background: var(--tint); }
 .update-status { margin-bottom: 8px; font-size: 14px; color: var(--muted); }
 .update-status.ready { color: var(--text); font-weight: 700; }
 .update-status.error { color: var(--danger); }
@@ -323,6 +337,7 @@ body.on-call .keypad { height: 206px; }
   .rail-mark, .rail-gap, #rail .dev-tag { display: none; }
   .tab-btn { width: auto; flex: 1; min-width: 0; min-height: 56px; font-size: 13px; line-height: 14px; letter-spacing: 0; }
   .tab-pic { font-size: 20px; }
+  #badgePhone { display: none; }
   #callBarState { display: none; }
 }
 @media (max-height: 719px) {
@@ -331,4 +346,3 @@ body.on-call .keypad { height: 206px; }
   .slab.hang, .slab.answer { height: 52px; }
   .slab.wide { height: 46px; }
 }
-  #badgePhone { display: none; }

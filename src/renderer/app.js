@@ -19,40 +19,6 @@
 "use strict";
 
 (function () {
-  // ─── Twilio audio-element tracker (must run before Twilio.Device) ──
-  //
-  // The Twilio Voice SDK 2.x creates HTMLAudioElement instances for call
-  // playback but DOES NOT attach them to the DOM. That means
-  // `document.querySelectorAll('audio')` can't see them, which is why our
-  // first cut of the speaker-volume slider had no effect — the .volume
-  // assignment was hitting nothing.
-  //
-  // Fix: instrument HTMLAudioElement.prototype.play so we capture every
-  // audio element the moment it starts playing. Twilio calls .play() on
-  // its output elements per call, so this catches them reliably without
-  // monkey-patching the SDK itself.
-  //
-  // Applied to global state so the speaker-volume code below can read it.
-  const _trackedAudioEls = new Set();
-  (function instrumentHtmlAudio() {
-    try {
-      const proto = HTMLAudioElement.prototype;
-      const origPlay = proto.play;
-      if (origPlay && !origPlay.__phoneTrackerPatched) {
-        const patched = function () {
-          try { _trackedAudioEls.add(this); } catch {}
-          return origPlay.apply(this, arguments);
-        };
-        patched.__phoneTrackerPatched = true;
-        proto.play = patched;
-      }
-    } catch (e) {
-      console.warn("[speaker-vol] HTMLAudioElement.play patch failed:", e.message);
-    }
-  })();
-  // Expose for debugging from devtools.
-  window.__phoneAudioElements = _trackedAudioEls;
-
   // ─── DOM handles ───────────────────────────────────────────────
   const screens = {
     loading:  document.getElementById("screenLoading"),
@@ -117,23 +83,6 @@
 
   // Settings
   const settingsLabel = document.getElementById("settingsLabel");
-  const selectMicrophone = document.getElementById("selectMicrophone");
-  const selectSpeaker = document.getElementById("selectSpeaker");
-  const selectRinger = document.getElementById("selectRinger");
-  const selectRingtone = document.getElementById("selectRingtone");
-  const btnPreviewRingtone = document.getElementById("btnPreviewRingtone");
-  const ringerVolumeSlider = document.getElementById("ringerVolumeSlider");
-  const ringerVolumeValue = document.getElementById("ringerVolumeValue");
-  const micGainSlider = document.getElementById("micGainSlider");
-  const micGainValue = document.getElementById("micGainValue");
-  const micGainInline = document.getElementById("micGainInline");
-  const micGainSliderInline = document.getElementById("micGainSliderInline");
-  const micGainValueInline = document.getElementById("micGainValueInline");
-  const speakerVolumeSlider = document.getElementById("speakerVolumeSlider");
-  const speakerVolumeValue = document.getElementById("speakerVolumeValue");
-  const speakerVolInline = document.getElementById("speakerVolInline");
-  const speakerVolSliderInline = document.getElementById("speakerVolSliderInline");
-  const speakerVolValueInline = document.getElementById("speakerVolValueInline");
   const settingsShop = document.getElementById("settingsShop");
   const settingsDeviceId = document.getElementById("settingsDeviceId");
   const settingsServer = document.getElementById("settingsServer");
@@ -210,194 +159,26 @@
   let queuePollTimer = null;
   let heldPollTimer = null;
 
-  // ─── User audio prefs (loaded from main on boot) ───────────────
-  // ringtoneId      — which of RINGTONES is played on incoming
-  // ringerDeviceId  — sinkId for the ringtone <audio> element (so the
-  //                   ringer can be a separate speaker from the call audio)
-  // micDeviceId     — Twilio Device input (mic) — empty string = default
-  // speakerDeviceId — Twilio Device output (call speaker) — empty = default
-  // micGain         — software mic gain multiplier 0.5–2.0 (default 1.0)
-  // ringerVolume    — 0–1 multiplier for ringtone playback
-  //
-  // We persist saved deviceIds even when the underlying device is currently
-  // unplugged: that way, plugging the user's USB headset back in auto-
-  // reattaches the saved selection (devicechange listener re-applies).
+  // ─── What the person chose (sound: sound.js) ───────────────────
   let userPrefs = {
-    ringtoneId: "classic-bell",
-    ringerDeviceId: "",
-    micDeviceId: "",
-    speakerDeviceId: "",
-    micGain: 1.0,
-    ringerVolume: 1.0,
-    speakerVolume: 1.0,       // 0–1, how loud the caller is heard during a call
     transcribeTarget: "en",   // "en" | "ru" — live-transcript translation target
   };
   async function loadUserPrefs() {
-    try {
-      const p = await window.jobcountPhone.getPrefs();
-      userPrefs = {
-        ringtoneId: typeof p?.ringtoneId === "string" ? p.ringtoneId : "classic-bell",
-        ringerDeviceId: typeof p?.ringerDeviceId === "string" ? p.ringerDeviceId : "",
-        micDeviceId: typeof p?.micDeviceId === "string" ? p.micDeviceId : "",
-        speakerDeviceId: typeof p?.speakerDeviceId === "string" ? p.speakerDeviceId : "",
-        micGain: Number.isFinite(p?.micGain) ? p.micGain : 1.0,
-        ringerVolume: Number.isFinite(p?.ringerVolume)
-          ? Math.max(0, Math.min(1, p.ringerVolume))
-          : 1.0,
-        speakerVolume: Number.isFinite(p?.speakerVolume)
-          ? Math.max(0, Math.min(1, p.speakerVolume))
-          : 1.0,
-        transcribeTarget: (p?.transcribeTarget === "ru") ? "ru" : "en",
-      };
-    } catch {}
+    const p = (await window.jobcountPhone.getPrefs().catch(() => null)) || {};
+    userPrefs = { transcribeTarget: p.transcribeTarget === "ru" ? "ru" : "en" };
+    // Never waited for: Windows can take its time over the list of devices,
+    // and the phone must be online meanwhile.
+    window.Sound.init({
+      saved: p,
+      save: (partial) => { window.jobcountPhone.savePrefs(partial).catch(() => {}); },
+      say: toast,
+      onCall: () => !!activeCall,
+    });
   }
   function saveUserPrefs(partial) {
     Object.assign(userPrefs, partial);
     try { window.jobcountPhone.savePrefs(partial); } catch {}
   }
-
-  // ─── Ringtone player ──────────────────────────────────────────
-  // Plays one of five MP3 ringtones served by the paired JobCount server
-  // at /audio/ringtones/. Files are listed in the dir's README.md;
-  // metadata below must match the filenames on disk.
-  //
-  // Audio path:
-  //   <audio src> ─► MediaElementAudioSourceNode
-  //                   ─► GainNode (0–2× boost; slider value × 2)
-  //                   ─► DynamicsCompressorNode (soft limiter — keeps the
-  //                       output from clipping when boost > 1×)
-  //                   ─► MediaStreamDestinationNode
-  //                       ─► <audio srcObject> (setSinkId picks ringer)
-  //
-  // Why the gain × 2 mapping: at slider 100% we want the user to hear a
-  // genuinely loud ring, not just "file's native level". The compressor
-  // soft-clips so distortion is a smooth tail-off rather than harsh
-  // square-wave artifacts.
-  const RINGTONES = [
-    { id: "classic-bell",  name: "Classic Bell",        file: "classic-bell.mp3" },
-    { id: "marimba",       name: "Marimba",             file: "marimba.mp3" },
-    { id: "magic-chime",   name: "Magic Chime",         file: "magic-chime.mp3" },
-    { id: "old-phone",     name: "Old Telephone",       file: "old-phone.mp3" },
-    { id: "urgent-pulse",  name: "Urgent Pulse",        file: "urgent-pulse.mp3" },
-  ];
-
-  const RingtonePlayer = (() => {
-    let ctx = null;
-    let srcAudio = null;   // <audio> playing the mp3 (looped, captured by Web Audio)
-    let srcNode = null;    // MediaElementAudioSourceNode created from srcAudio
-    let gainNode = null;
-    let compressor = null;
-    let dest = null;       // MediaStreamDestinationNode → routed to outAudio
-    let outAudio = null;   // <audio> w/ srcObject; owns setSinkId for ringer device
-    let initFailed = false;
-    // Blob URL cache keyed by ringtone id. We fetch the mp3 bytes once
-    // through the main process (bypasses file://-origin CORS) and reuse
-    // the resulting same-origin blob URL on subsequent plays.
-    const _blobUrlByRingtoneId = new Map();
-
-    function _init() {
-      if (ctx || initFailed) return;
-      try {
-        ctx = new (window.AudioContext || window.webkitAudioContext)();
-        srcAudio = new Audio();
-        srcAudio.loop = true;
-        srcAudio.addEventListener("error", () => {
-          const err = srcAudio.error;
-          const code = err ? err.code : "?";
-          const msg = err ? (err.message || "") : "";
-          console.warn(`[ringtone] <audio> error code=${code} msg=${msg} src=${srcAudio.currentSrc || srcAudio.src}`);
-        });
-        // MediaElementAudioSourceNode siphons the audio off the element
-        // so we don't get a duplicate playback to the default output.
-        srcNode = ctx.createMediaElementSource(srcAudio);
-        gainNode = ctx.createGain();
-        gainNode.gain.value = 1;
-        compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -3;   // start limiting near full scale
-        compressor.knee.value = 6;          // gentle onset
-        compressor.ratio.value = 8;         // strong above threshold
-        compressor.attack.value = 0.003;
-        compressor.release.value = 0.10;
-        dest = ctx.createMediaStreamDestination();
-        srcNode.connect(gainNode).connect(compressor).connect(dest);
-        outAudio = new Audio();
-        outAudio.srcObject = dest.stream;
-        outAudio.autoplay = true;
-      } catch (e) {
-        console.warn("[ringtone] init failed:", e.message);
-        initFailed = true;
-      }
-    }
-
-    function setVolume(v) {
-      _init();
-      if (!gainNode || !ctx) return;
-      // Slider 0–1 → gain 0–2× (so 100% slider = +6 dB above file native,
-      // soft-limited by the compressor below).
-      const g = Math.max(0, Math.min(1, Number(v) || 0)) * 2;
-      gainNode.gain.setTargetAtTime(g, ctx.currentTime, 0.03);
-    }
-
-    // Fetch the mp3 bytes via the main process and turn them into a
-    // same-origin blob URL. Cached per ringtone id.
-    async function _ensureBlobUrl(meta) {
-      const cached = _blobUrlByRingtoneId.get(meta.id);
-      if (cached) return cached;
-      const baseUrl = (config?.serverUrl || "").replace(/\/+$/, "");
-      if (!baseUrl) return "";
-      const url = `${baseUrl}/audio/ringtones/${meta.file}`;
-      const res = await window.jobcountPhone.fetchBytes(url);
-      if (!res || !res.ok || !res.bytes) {
-        console.warn(`[ringtone] fetchBytes failed for ${meta.file}: HTTP ${res?.status} ${res?.error || ""}`);
-        return "";
-      }
-      // res.bytes comes back as a Uint8Array (Buffer over IPC). Wrap it
-      // in a Blob with the right mime so <audio> picks it up.
-      const ct = res.contentType && res.contentType.startsWith("audio/")
-        ? res.contentType
-        : "audio/mpeg";
-      const blob = new Blob([res.bytes], { type: ct });
-      const blobUrl = URL.createObjectURL(blob);
-      _blobUrlByRingtoneId.set(meta.id, blobUrl);
-      return blobUrl;
-    }
-
-    async function start(ringtoneId, sinkId, volume) {
-      stop();
-      _init();
-      if (!ctx || !srcAudio || !outAudio) return;
-
-      const meta = RINGTONES.find((r) => r.id === ringtoneId) || RINGTONES[0];
-
-      try { if (ctx.state === "suspended") await ctx.resume(); } catch {}
-      setVolume(volume == null ? (userPrefs.ringerVolume ?? 1) : volume);
-
-      // Route the dest stream to the chosen ringer device.
-      if (outAudio.setSinkId) {
-        try { await outAudio.setSinkId(sinkId || ""); }
-        catch (e) { console.warn("[ringtone] setSinkId:", e.message); }
-      }
-
-      const blobUrl = await _ensureBlobUrl(meta);
-      if (!blobUrl) return;
-
-      srcAudio.src = blobUrl;
-      try { await srcAudio.play(); } catch (e) { console.warn("[ringtone] src play:", e.message); }
-      try { await outAudio.play(); } catch (e) { console.warn("[ringtone] out play:", e.message); }
-    }
-
-    function stop() {
-      if (!srcAudio) return;
-      try { srcAudio.pause(); srcAudio.currentTime = 0; } catch {}
-    }
-
-    async function preview(ringtoneId, sinkId, volume) {
-      await start(ringtoneId, sinkId, volume);
-      setTimeout(stop, 3000);
-    }
-
-    return { start, stop, preview, setVolume };
-  })();
 
   // Phone → contact-name lookup, populated from /phone-device/contacts.
   // Keyed by the last 10 digits so a "+1 555 123 4567" caller matches a
@@ -488,11 +269,6 @@
     try { window.jobcountPhone.setCallActive(state !== "idle"); } catch {}
 
     const enable = (el, yes) => { el.disabled = !yes; };
-
-    // The inline mic-gain slider is only useful when there's a call to
-    // tweak — keep it visible during dialing / ringing / in-call.
-    if (micGainInline) micGainInline.hidden = (state === "idle");
-    if (speakerVolInline) speakerVolInline.hidden = (state === "idle");
 
     switch (state) {
       case "idle":
@@ -1166,18 +942,16 @@ ${bar}\n`
       }
       setCallState("ringing", { caller: callerDisplay, meta });
 
-      // Start the user's chosen ringtone, routed to the Ringer output.
+      // Rings where and as it was chosen in Settings.
       // Stopped on accept / reject / cancel / disconnect.
-      try {
-        RingtonePlayer.start(userPrefs.ringtoneId, userPrefs.ringerDeviceId);
-      } catch (e) { console.warn("[ringtone] start failed:", e.message); }
+      window.Sound.ring();
 
       // Bring the app's window to attention — flash the taskbar, surface
       // it from the tray. Doesn't steal focus. Works whether the app is
       // minimized, hidden, or in the background of another monitor.
       try { window.jobcountPhone.alertIncoming(); } catch {}
 
-      const stopRing = () => { try { RingtonePlayer.stop(); } catch {} };
+      const stopRing = () => window.Sound.stopRing();
       call.on("disconnect", () => { stopRing(); onCallDisconnect(); });
       call.on("cancel",     () => { stopRing(); onCallDisconnect(); });
       call.on("reject",     () => { stopRing(); onCallDisconnect(); });
@@ -1186,18 +960,15 @@ ${bar}\n`
         activeDirection = "incoming";
         setCallState("in-call", { caller: callerDisplay, meta: contactName ? formatPhone(from) : "" });
         reportBusyState(true);
-        // Apply current mic-gain pref to this call. No-op at 1.00×.
-        applyMicGainToActiveCall(userPrefs.micGain).catch(() => {});
-        // Apply current speaker-volume pref. No-op at 1.0 (browser default).
-        applySpeakerVolumeToActiveCall(userPrefs.speakerVolume);
       });
     });
 
+    // The chosen microphone and speaker. Not waited for: the phone rings also
+    // when Windows is slow to answer about a headset.
+    window.Sound.attach(device).catch((e) => console.warn("[sound]", e.message));
+
     await device.register();
     scheduleTokenRefresh(token);
-
-    // Populate audio device dropdowns once the SDK is up.
-    await populateAudioDevices();
 
     // Open the presence socket so JobCount's Paired Devices panel sees
     // this app as online in real time. Auto-disconnects when the app is
@@ -1418,14 +1189,14 @@ ${bar}\n`
     // Stop the ringtone immediately on click — Voice SDK's "accept" event
     // (which also stops the ringtone) fires only after the WebRTC handshake
     // completes, which can be several seconds in multi-dyno deployments.
-    // RingtonePlayer.stop() is idempotent, so the event-handler stop below
-    // remains a safe fallback for non-button accept paths.
-    try { RingtonePlayer.stop(); } catch {}
+    // Stopping twice does no harm: the event's own stop stays, for answers
+    // that don't come from this button.
+    window.Sound.stopRing();
     activeCall.accept();
   });
   btnReject.addEventListener("click", () => {
     if (!activeCall) return;
-    try { RingtonePlayer.stop(); } catch {}
+    window.Sound.stopRing();
     activeCall.reject();
     activeCall = null;
     setCallState("idle");
@@ -1482,8 +1253,6 @@ ${bar}\n`
       activeCall.on("accept", async () => {
         setCallState("in-call", { caller: dialDisplay, meta: numberLine });
         reportBusyState(true);
-        applyMicGainToActiveCall(userPrefs.micGain).catch(() => {});
-        applySpeakerVolumeToActiveCall(userPrefs.speakerVolume);
         // For outgoing calls, currentCustomerCallSid needs to point at
         // the *child* call (the called party's leg), not our own parent
         // SDK leg. Poll the server briefly to find it — Twilio usually
@@ -1628,9 +1397,8 @@ ${bar}\n`
   }
 
   function onCallDisconnect() {
-    // Free the self-acquired mic + audio nodes used for software gain.
-    teardownMicGain();
     activeCall = null;
+    window.Sound.callEnded();
     activeDirection = null;
     currentCustomerCallSid = null;
     _callPeer = "";
@@ -1734,286 +1502,11 @@ ${bar}\n`
     if (k) { k.classList.add("down"); setTimeout(() => k.classList.remove("down"), 110); }
   });
 
-  // ─── Audio device picker ───────────────────────────────────────
-  let _audioDevicesWired = false;
-  async function populateAudioDevices() {
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const mics = devices.filter(d => d.kind === "audioinput");
-      const spks = devices.filter(d => d.kind === "audiooutput");
-
-      // Mic dropdown: prepend "(Default)" so the user can explicitly opt
-      // back into "let the OS pick" rather than being forced onto a
-      // specific device.
-      selectMicrophone.innerHTML =
-        `<option value="">(Default microphone)</option>` +
-        mics.map((d, i) =>
-          `<option value="${d.deviceId}">${escapeHtml(d.label || `Microphone ${i + 1}`)}</option>`
-        ).join("");
-      // Same for the call speaker.
-      selectSpeaker.innerHTML =
-        `<option value="">(Default output)</option>` +
-        spks.map((d, i) =>
-          `<option value="${d.deviceId}">${escapeHtml(d.label || `Speaker ${i + 1}`)}</option>`
-        ).join("");
-      // Ringer dropdown — gets a "(Default)" entry plus every output. The
-      // empty-string value tells our setSinkId path to use the system
-      // default, which matches what users expect when they haven't picked
-      // a ringer device explicitly.
-      if (selectRinger) {
-        selectRinger.innerHTML =
-          `<option value="">(Default output)</option>` +
-          spks.map((d, i) =>
-            `<option value="${d.deviceId}">${escapeHtml(d.label || `Speaker ${i + 1}`)}</option>`
-          ).join("");
-      }
-
-      // Restore the three saved device selections.
-      //
-      // If the saved id still exists in the enumeration → reflect it in
-      // the dropdown AND apply it to the underlying transport (Twilio for
-      // mic/speaker, RingtonePlayer.setSinkId at ring-time for ringer).
-      // If the saved id is GONE (USB unplugged) → leave dropdown on the
-      // default entry, but DO NOT erase the saved id from disk. When the
-      // device returns, the devicechange listener re-runs this function
-      // and the user's preferred device auto-reattaches.
-      const micPresent = !!userPrefs.micDeviceId &&
-        mics.some((d) => d.deviceId === userPrefs.micDeviceId);
-      selectMicrophone.value = micPresent ? userPrefs.micDeviceId : "";
-      if (device && device.audio && typeof device.audio.setInputDevice === "function") {
-        try {
-          if (micPresent) await device.audio.setInputDevice(userPrefs.micDeviceId);
-          else if (typeof device.audio.unsetInputDevice === "function") {
-            await device.audio.unsetInputDevice();
-          }
-        } catch (e) { console.warn("[audio] restore mic failed:", e.message); }
-      }
-
-      const spkPresent = !!userPrefs.speakerDeviceId &&
-        spks.some((d) => d.deviceId === userPrefs.speakerDeviceId);
-      selectSpeaker.value = spkPresent ? userPrefs.speakerDeviceId : "";
-      if (device && device.audio && device.audio.speakerDevices &&
-          typeof device.audio.speakerDevices.set === "function") {
-        try {
-          // `set([])` resets to default. Wrapping in try/catch because
-          // some devices reject re-applying the same id.
-          await device.audio.speakerDevices.set(spkPresent ? [userPrefs.speakerDeviceId] : []);
-        } catch (e) { console.warn("[audio] restore speaker failed:", e.message); }
-      }
-
-      if (selectRinger) {
-        const ringerPresent = !!userPrefs.ringerDeviceId &&
-          spks.some((d) => d.deviceId === userPrefs.ringerDeviceId);
-        selectRinger.value = ringerPresent ? userPrefs.ringerDeviceId : "";
-      }
-      // Ringtone dropdown — five MP3 tracks defined in RINGTONES.
-      if (selectRingtone) {
-        selectRingtone.innerHTML = RINGTONES.map((r) =>
-          `<option value="${r.id}">${escapeHtml(r.name)}</option>`
-        ).join("");
-        // Pre-select the saved choice if it still exists, otherwise the
-        // first track (handles users upgrading from the old synth IDs).
-        const savedId = userPrefs.ringtoneId || RINGTONES[0].id;
-        selectRingtone.value = RINGTONES.some((r) => r.id === savedId)
-          ? savedId
-          : RINGTONES[0].id;
-      }
-      // Mic gain — both the Settings slider and the in-call inline slider
-      // mirror the same persisted value.
-      if (micGainSlider) {
-        micGainSlider.value = String(userPrefs.micGain || 1);
-        if (micGainValue) micGainValue.textContent = `${Number(userPrefs.micGain || 1).toFixed(2)}×`;
-      }
-      if (micGainSliderInline) {
-        micGainSliderInline.value = String(userPrefs.micGain || 1);
-        if (micGainValueInline) micGainValueInline.textContent = `${Number(userPrefs.micGain || 1).toFixed(2)}×`;
-      }
-
-      // Speaker volume — same dual-slider pattern as mic gain.
-      const _spkV = userPrefs.speakerVolume ?? 1;
-      const _spkVText = `${Math.round(_spkV * 100)}%`;
-      if (speakerVolumeSlider) {
-        speakerVolumeSlider.value = String(_spkV);
-        if (speakerVolumeValue) speakerVolumeValue.textContent = _spkVText;
-      }
-      if (speakerVolSliderInline) {
-        speakerVolSliderInline.value = String(_spkV);
-        if (speakerVolValueInline) speakerVolValueInline.textContent = _spkVText;
-      }
-
-      // Wire change handlers exactly once — populateAudioDevices runs on
-      // every device reconnect and we don't want stacked listeners.
-      if (_audioDevicesWired) return;
-      _audioDevicesWired = true;
-
-      selectMicrophone.addEventListener("change", async () => {
-        const id = selectMicrophone.value || "";
-        // Save first so the choice survives even if Twilio rejects this
-        // particular device — e.g. it just got pulled out from under us.
-        saveUserPrefs({ micDeviceId: id });
-        try {
-          if (id) await device.audio.setInputDevice(id);
-          else if (typeof device.audio.unsetInputDevice === "function") {
-            await device.audio.unsetInputDevice();
-          }
-        } catch (e) { console.warn("setInputDevice failed:", e.message); }
-      });
-      selectSpeaker.addEventListener("change", async () => {
-        const id = selectSpeaker.value || "";
-        saveUserPrefs({ speakerDeviceId: id });
-        try { await device.audio.speakerDevices.set(id ? [id] : []); }
-        catch (e) { console.warn("speakerDevices.set failed:", e.message); }
-      });
-
-      // Plug/unplug awareness. When the OS reports a device list change
-      // (USB headset plugged in, Bluetooth connected, etc.) re-run this
-      // function so the dropdowns refresh AND any saved-but-previously-
-      // missing device gets re-applied automatically.
-      navigator.mediaDevices.addEventListener("devicechange", () => {
-        populateAudioDevices().catch(() => {});
-      });
-
-      if (selectRinger) {
-        selectRinger.addEventListener("change", () => {
-          saveUserPrefs({ ringerDeviceId: selectRinger.value || "" });
-        });
-      }
-      if (selectRingtone) {
-        selectRingtone.addEventListener("change", () => {
-          saveUserPrefs({ ringtoneId: selectRingtone.value });
-        });
-      }
-      if (btnPreviewRingtone) {
-        btnPreviewRingtone.addEventListener("click", () => {
-          // Preview through the selected ringer output + volume so the
-          // user hears exactly what a real incoming call will sound like.
-          RingtonePlayer.preview(
-            selectRingtone?.value || userPrefs.ringtoneId,
-            selectRinger?.value || userPrefs.ringerDeviceId,
-            ringerVolumeSlider ? Number(ringerVolumeSlider.value) : userPrefs.ringerVolume
-          );
-        });
-      }
-
-      // Ringer volume — applies live to the ringtone <audio> element so
-      // the user can drag while previewing and hear it change.
-      if (ringerVolumeSlider) {
-        ringerVolumeSlider.value = String(userPrefs.ringerVolume ?? 1);
-        if (ringerVolumeValue) {
-          ringerVolumeValue.textContent = `${Math.round((userPrefs.ringerVolume ?? 1) * 100)}%`;
-        }
-        ringerVolumeSlider.addEventListener("input", () => {
-          const v = Number(ringerVolumeSlider.value);
-          userPrefs.ringerVolume = v;
-          if (ringerVolumeValue) ringerVolumeValue.textContent = `${Math.round(v * 100)}%`;
-          try { RingtonePlayer.setVolume(v); } catch {}
-          // Debounced save to disk.
-          clearTimeout(ringerVolumeSlider._t);
-          ringerVolumeSlider._t = setTimeout(
-            () => saveUserPrefs({ ringerVolume: v }),
-            250
-          );
-        });
-      }
-
-      // Mic gain — bidirectional sync between the two sliders and live-
-      // applied to any active call (see applyMicGainToActiveCall).
-      const onGainChange = (val, source) => {
-        const g = Math.max(0.5, Math.min(2.0, Number(val) || 1));
-        const text = `${g.toFixed(2)}×`;
-        if (micGainSlider && source !== "settings")  micGainSlider.value = String(g);
-        if (micGainSliderInline && source !== "inline") micGainSliderInline.value = String(g);
-        if (micGainValue)       micGainValue.textContent = text;
-        if (micGainValueInline) micGainValueInline.textContent = text;
-        userPrefs.micGain = g;
-        applyMicGainToActiveCall(g);
-      };
-      const debouncedSave = (() => {
-        let t = null;
-        return () => {
-          if (t) clearTimeout(t);
-          t = setTimeout(() => saveUserPrefs({ micGain: userPrefs.micGain }), 250);
-        };
-      })();
-      if (micGainSlider) {
-        micGainSlider.addEventListener("input", () => {
-          onGainChange(micGainSlider.value, "settings");
-          debouncedSave();
-        });
-      }
-      if (micGainSliderInline) {
-        micGainSliderInline.addEventListener("input", () => {
-          onGainChange(micGainSliderInline.value, "inline");
-          debouncedSave();
-        });
-      }
-
-      // Speaker volume — bidirectional sync between Settings + inline,
-      // applied live to whatever audio element the Twilio SDK is using
-      // for the active call.
-      const onSpeakerVolChange = (val, source) => {
-        const v = Math.max(0, Math.min(1, Number(val) || 0));
-        const text = `${Math.round(v * 100)}%`;
-        if (speakerVolumeSlider && source !== "settings") speakerVolumeSlider.value = String(v);
-        if (speakerVolSliderInline && source !== "inline") speakerVolSliderInline.value = String(v);
-        if (speakerVolumeValue) speakerVolumeValue.textContent = text;
-        if (speakerVolValueInline) speakerVolValueInline.textContent = text;
-        userPrefs.speakerVolume = v;
-        applySpeakerVolumeToActiveCall(v);
-      };
-      const debouncedSaveSpk = (() => {
-        let t = null;
-        return () => {
-          if (t) clearTimeout(t);
-          t = setTimeout(
-            () => saveUserPrefs({ speakerVolume: userPrefs.speakerVolume }),
-            250
-          );
-        };
-      })();
-      if (speakerVolumeSlider) {
-        speakerVolumeSlider.addEventListener("input", () => {
-          onSpeakerVolChange(speakerVolumeSlider.value, "settings");
-          debouncedSaveSpk();
-        });
-      }
-      if (speakerVolSliderInline) {
-        speakerVolSliderInline.addEventListener("input", () => {
-          onSpeakerVolChange(speakerVolSliderInline.value, "inline");
-          debouncedSaveSpk();
-        });
-      }
-    } catch (e) {
-      console.warn("enumerateDevices failed:", e.message);
-    }
-  }
-
   function escapeHtml(s) {
     return String(s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
   }
 
-  // ─── Mic gain via Web Audio + RTCPeerConnection.replaceTrack ──
-  //
-  // The Twilio Voice SDK doesn't expose a mic gain knob, so we build our
-  // own audio graph (mic → GainNode → MediaStreamDestination) and swap the
-  // call's outgoing audio track for the gain-processed one once the SDK
-  // has put a peer connection on the wire.
-  //
-  // When gain === 1.0, do NOTHING — letting the SDK use its own raw mic
-  // stream is the cleanest default and avoids opening a second mic.
-  // When gain ≠ 1.0, set up the chain and replaceTrack(); subsequent
-  // slider moves only update gainNode.gain.value (no track churn).
-  // Torn down on call end.
-  const _micGain = {
-    ctx: null,
-    callRef: null,   // the Call we last applied gain to
-    src: null,       // MediaStreamSource — must be disconnected on teardown so
-                     // it doesn't pile up in the persistent ctx graph across calls
-    gainNode: null,
-    stream: null,    // our self-acquired mic stream (must be stopped on teardown)
-    dest: null,
-  };
-
+  // The call's connection (the live transcript listens to it).
   function _findCallPeerConnection(call) {
     if (!call) return null;
     const mh = call._mediaHandler;
@@ -2024,177 +1517,6 @@ ${bar}\n`
       mh?._peerConnection ||
       null
     );
-  }
-
-  async function applyMicGainToActiveCall(gain) {
-    const call = activeCall;
-    if (!call) return;
-    const pc = _findCallPeerConnection(call);
-    if (!pc) {
-      console.warn("[mic-gain] no peer connection yet — gain will apply on next call");
-      return;
-    }
-    const audioSender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
-    if (!audioSender) {
-      console.warn("[mic-gain] no audio sender on call");
-      return;
-    }
-
-    // Already wired for this call? Just update the gain — no track swap.
-    if (_micGain.callRef === call && _micGain.gainNode) {
-      _micGain.gainNode.gain.value = gain;
-      return;
-    }
-
-    // Skip the chain entirely at 1.00× — pass-through is what unity gain
-    // already does, and avoiding the extra mic acquisition keeps things
-    // simple for the common case.
-    if (Math.abs(gain - 1.0) < 0.01) return;
-
-    const micId = selectMicrophone?.value || "";
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: micId ? { deviceId: { exact: micId } } : true,
-        video: false,
-      });
-    } catch (e) {
-      console.warn("[mic-gain] getUserMedia failed:", e.message);
-      return;
-    }
-
-    if (!_micGain.ctx) {
-      _micGain.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    const ctx = _micGain.ctx;
-    try { if (ctx.state === "suspended") await ctx.resume(); } catch {}
-
-    const src = ctx.createMediaStreamSource(stream);
-    const gainNode = ctx.createGain();
-    gainNode.gain.value = gain;
-    const dest = ctx.createMediaStreamDestination();
-    src.connect(gainNode).connect(dest);
-
-    const newTrack = dest.stream.getAudioTracks()[0];
-    try {
-      await audioSender.replaceTrack(newTrack);
-    } catch (e) {
-      console.warn("[mic-gain] replaceTrack failed:", e.message);
-      try { stream.getTracks().forEach((t) => t.stop()); } catch {}
-      return;
-    }
-
-    _micGain.callRef = call;
-    _micGain.src = src;
-    _micGain.gainNode = gainNode;
-    _micGain.stream = stream;
-    _micGain.dest = dest;
-    console.log(`[mic-gain] applied ${gain.toFixed(2)}× to call`);
-  }
-
-  function teardownMicGain() {
-    // Stop the self-acquired mic AND disconnect every audio node we
-    // attached to the persistent _micGain.ctx. Without the .disconnect()s
-    // the graph grew by 3 nodes per call — the audio chain bloated and
-    // hangup cleanup queued behind it after long uptime.
-    try { _micGain.stream && _micGain.stream.getTracks().forEach((t) => t.stop()); } catch {}
-    try { _micGain.src      && _micGain.src.disconnect(); }      catch {}
-    try { _micGain.gainNode && _micGain.gainNode.disconnect(); } catch {}
-    try { _micGain.dest     && _micGain.dest.disconnect(); }     catch {}
-    _micGain.callRef = null;
-    _micGain.src = null;
-    _micGain.gainNode = null;
-    _micGain.stream = null;
-    _micGain.dest = null;
-  }
-
-  // ─── Speaker volume (inbound audio) ───────────────────────────
-  //
-  // Twilio Voice SDK has no public API for setting output volume — it
-  // manages HTMLAudioElement nodes internally. Setting `.volume` on those
-  // elements is harmless and the standard browser-level loudness control,
-  // so we probe every place an active audio element might live and apply
-  // the value to all of them.
-  //
-  // Touched surfaces (any one is enough; doing all is defensive):
-  //   • call._mediaHandler.audio                  (older SDKs)
-  //   • call._mediaHandler._remoteAudio
-  //   • Every <audio> in the DOM with a live MediaStream srcObject
-  //     (Twilio appends one per call). HTMLAudioElement.volume in [0,1]
-  //     is the well-defined loudness multiplier.
-  function _isLiveAudioEl(el) {
-    if (!(el instanceof HTMLAudioElement)) return false;
-    const ss = el.srcObject;
-    if (!ss || typeof ss.getAudioTracks !== "function") return false;
-    const tracks = ss.getAudioTracks();
-    if (!tracks.length) return false;
-    // A track in 'ended' state means the call hangup already finished.
-    return tracks.some((t) => t.readyState !== "ended");
-  }
-
-  function _collectActiveAudioElements(call) {
-    const out = new Set();
-
-    // 1. Best source: the audio elements we tracked via the .play() patch.
-    //    These are Twilio's internal-but-detached output elements that
-    //    `document.querySelectorAll('audio')` will NEVER find, because
-    //    Twilio Voice SDK 2.x doesn't attach them to the document.
-    for (const el of _trackedAudioEls) {
-      if (_isLiveAudioEl(el)) out.add(el);
-      else _trackedAudioEls.delete(el); // prune dead refs as we go
-    }
-
-    // 2. Probe known SDK paths in case the tracker missed something
-    //    (e.g. the .play() patch was installed too late). Cheap defensive
-    //    coverage — nothing here is documented public API.
-    if (call) {
-      const mh = call._mediaHandler;
-      if (mh) {
-        if (mh.audio instanceof HTMLAudioElement) out.add(mh.audio);
-        if (mh._remoteAudio instanceof HTMLAudioElement) out.add(mh._remoteAudio);
-        if (mh.outputElement instanceof HTMLAudioElement) out.add(mh.outputElement);
-      }
-    }
-
-    // 3. Catch-all: any <audio> in the document with a live stream.
-    //    Mostly redundant for Twilio call audio, but harmless and helps
-    //    if any future code path attaches its element to the DOM.
-    document.querySelectorAll("audio").forEach((el) => {
-      if (_isLiveAudioEl(el)) out.add(el);
-    });
-
-    return out;
-  }
-
-  function applySpeakerVolumeToActiveCall(volume) {
-    const v = Math.max(0, Math.min(1, Number(volume)));
-    const apply = (label) => {
-      const targets = _collectActiveAudioElements(activeCall);
-      let hits = 0;
-      targets.forEach((el) => {
-        try {
-          el.volume = v;
-          if (v > 0 && el.muted) el.muted = false;
-          hits += 1;
-        } catch {}
-      });
-      console.log(`[speaker-vol] ${label}: applied ${(v * 100).toFixed(0)}% to ${hits} element(s) (tracked=${_trackedAudioEls.size})`);
-      return hits;
-    };
-
-    const hits = apply("immediate");
-
-    // The play()-patch fires when Twilio calls .play(), which can be
-    // slightly *after* the call:accept event. If we didn't catch any
-    // elements yet, retry a couple times over the next ~1s.
-    if (hits === 0 && activeCall) {
-      let attempts = 0;
-      const tick = setInterval(() => {
-        attempts += 1;
-        const got = apply(`retry ${attempts}`);
-        if (got > 0 || attempts >= 5) clearInterval(tick);
-      }, 250);
-    }
   }
 
   // ─── Live Transcribe + Translate ──────────────────────────────
@@ -2290,10 +1612,10 @@ ${bar}\n`
       );
       if (!remoteReceiver) throw new Error("No remote audio track on call");
 
-      // Open OUR own mic stream — independent from whatever Twilio is
-      // using or the mic-gain graph. Two getUserMedia handles on the
+      // Open OUR own mic stream — independent from the one Twilio is
+      // using. Two getUserMedia handles on the
       // same device is fine on every modern OS.
-      const micId = userPrefs.micDeviceId || "";
+      const micId = window.Sound.micId();
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
           audio: micId ? { deviceId: { exact: micId } } : true,
@@ -3000,6 +2322,7 @@ ${bar}\n`
     if (name === "team")     refreshTeam();
     if (name === "group")    refreshGroupInit();
     if (name === "settings") { fillSettings(); refreshPublishReadiness(); }
+    window.Sound.settingsShown(name === "settings");
     if (name === "keypad")   { try { dialInput.focus({ preventScroll: true }); } catch {} }
   }
   tabButtons.forEach((b) => b.addEventListener("click", () => switchTab(b.getAttribute("data-tab"))));
@@ -3298,8 +2621,6 @@ ${bar}\n`
       activeCall.on("accept", () => {
         setCallState("in-call", { caller: peer.label || "Device" });
         reportBusyState(true);
-        applyMicGainToActiveCall(userPrefs.micGain).catch(() => {});
-        applySpeakerVolumeToActiveCall(userPrefs.speakerVolume);
       });
       activeCall.on("disconnect", onCallDisconnect);
       activeCall.on("cancel",     onCallDisconnect);

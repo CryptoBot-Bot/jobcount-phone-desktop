@@ -17,6 +17,7 @@
     "check:browser": "node scripts/checkBrowserTab.js",
     "draw-icon": "node scripts/draw-icon.js && npm run build-icons",
     "build-icons": "node scripts/build-icons.js",
+    "draw-ringtones": "node scripts/draw-ringtones.js",
     "prebuild": "npm run build-icons",
     "prerelease": "npm run build-icons",
     "build": "electron-builder --win",

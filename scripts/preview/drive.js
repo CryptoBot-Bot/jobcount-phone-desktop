@@ -53,9 +53,9 @@ class Page {
 
 /** The app on the demo shop, started for this script alone. `port`: one per app running at the same time. (Windows
     calls a window under another one hidden, and several of these lie on one spot: that is switched off here.) */
-async function launch({ port, env = {}, data = "", server = SERVER } = {}) {
+async function launch({ port, env = {}, data = "", server = SERVER, args = [] } = {}) {
   const own = data || fs.mkdtempSync(path.join(os.tmpdir(), "jobcount-phone-check-"));
-  const proc = await start({ data: own, detached: false, server, args: [`--remote-debugging-port=${port}`, "--disable-features=CalculateNativeWinOcclusion"], env: { PREVIEW_QUIET: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = await start({ data: own, detached: false, server, args: [`--remote-debugging-port=${port}`, "--disable-features=CalculateNativeWinOcclusion", ...args], env: { PREVIEW_QUIET: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   const words = [];
   for (const s of [proc.stdout, proc.stderr]) s.on("data", (b) => words.push(String(b)));
   const targets = () => fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json(), () => []);

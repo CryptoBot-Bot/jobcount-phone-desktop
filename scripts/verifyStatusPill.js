@@ -148,6 +148,7 @@ FakeDevice.instances = [];
     AudioContext: function () { return { close() {}, createGain: () => ({ connect() {}, gain: {} }) }; },
     Twilio: { Device: FakeDevice },
     io: null,
+    Sound: { init() {}, attach: async () => {}, ring() {}, stopRing() {}, callEnded() {}, settingsShown() {}, micId: () => "" },
     __testHooks: {},
   };
   sandbox.window = sandbox;
@@ -164,8 +165,8 @@ FakeDevice.instances = [];
     getUpdateState: async () => ({ version: "1.0.10", last: { state: "idle" } }),
     getVoiceToken: async () => ({ token: "faketoken" }),
     getDeviceToken: async () => "devtoken",
-    getUserPrefs: async () => ({}),
-    setUserPrefs: async () => {},
+    getPrefs: async () => ({}),
+    savePrefs: async () => {},
     setCallActive() {},
     onMainEvent() {},
     on() {},
