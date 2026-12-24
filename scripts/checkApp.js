@@ -174,10 +174,11 @@ const PARTS = {
       await m.until("[...document.querySelectorAll('.chat-bubble-me')].some((b) => b.textContent.includes('any time before six'))", "the sent text");
       ok(true, "a text typed here is sent and shows in the conversation");
       await p.run('document.getElementById("checkAskFirst").click()');
-      await wait(300);
+      await wait(1500); // the setting is written and handed to the page; ten apps at once are slow
       await m.run("document.getElementById('smsInput').focus()");
       await m.send("Input.insertText", { text: "Not yet." });
       await m.run("document.getElementById('btnSmsSend').click()");
+      await wait(400);
       const asks = await m.run("!!document.querySelector('.jcp-sheet') || !(window.JCPhoneApp && JCPhoneApp.askFirst)");
       ok(asks && !(await m.run("[...document.querySelectorAll('.chat-bubble-me')].some((b) => b.textContent.includes('Not yet.'))")), "with \"Ask before\" switched on, Send asks first");
       await m.run("JCPhoneApp.closeCard && JCPhoneApp.closeCard(); 0");
@@ -209,6 +210,9 @@ const PARTS = {
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Alexander') && !!document.querySelector('.jcp-pills:not([hidden])')", "a regular's chat");
       const foot = await m.run("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { bar: innerHeight - r('.jcp-pills').top, box: innerHeight - r('#smsInput').bottom, list: r('#smsMessageList').height, name: r('.conv-row.is-active .conv-name').width } })()");
       ok(foot.bar < 140 && foot.box >= 0 && foot.list > 300 && foot.name > 100, "31 cars, closed channels, a person answering: one line over the typing box, the chat keeps its room", JSON.stringify(foot));
+      // The same chat with the site's own rule for it taken out: the app holds the typing box by itself.
+      const held = await m.run("(() => { for (const c of document.styleSheets) { let r; try { r = c.cssRules } catch { continue } for (let i = r.length - 1; i >= 0; i--) if (/jc-phone-app:not\\(.jc-phone-hand\\).*border-top/.test(r[i].selectorText || '')) c.deleteRule(i) } const l = document.getElementById('smsMessageList'), d = document.createElement('div'); d.style.cssText = 'flex:0 0 auto;height:9000px'; l.append(d); const box = innerHeight - document.getElementById('smsInput').getBoundingClientRect().bottom; d.remove(); return box })()");
+      ok(held >= 0, "a long chat with a line of buttons over the typing box: the box stays in the window", String(held));
       await p.run('Shell.openMessages({ phone: "+19195550144" })');
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "back to Walter");
 

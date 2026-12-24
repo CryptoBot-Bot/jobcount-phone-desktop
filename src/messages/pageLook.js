@@ -107,6 +107,8 @@ ${A}.chat-bubble-them a{color:${L.link}!important}
 ${A}.chat-timestamp{font-size:11.5px!important;opacity:.78!important}
 ${A}.chat-unread-dot{color:${L.link}!important}
 ${A}#panelSms>.p-3.border-top{background:${L.panel}!important;border-top:2px solid ${L.rule}!important}
+/* a long conversation takes no height from it, or the typing box goes under the edge (owner, 2026-12-24) */
+${A}.fleet-win #panelSms>.p-3.border-top{flex:0 0 auto!important;max-height:60%!important}
 ${A}#panelSms>.p-3.border-top>#smsForm{background:transparent!important}
 ${A}#smsForm .btn-light{background:${L.bg}!important;color:${L.link}!important;border:0!important;border-radius:6px!important;font-size:17px}
 ${A}#smsInput{background:#fff!important;color:${L.text}!important;border:2px solid ${L.rule}!important;border-radius:6px!important;min-height:42px;padding:8px 14px!important;line-height:22px!important;box-shadow:none!important}
