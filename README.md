@@ -6,10 +6,18 @@ want — front desk, service writer, bay tablet, manager's office — and every
 inbound call rings them all in parallel.
 
 **Messages** are the shop's own web Messages inside the app: texts, Yelp,
-Instagram, bookings, quotes. Sign in there with the account you open JobCount
-with in the browser. A new text shows a notice in the corner of the screen and
-a number on the taskbar; Call in a conversation calls from this phone; the
-message button on a call or a contact opens their conversation.
+Instagram, bookings, quotes. A new text shows a notice in the corner of the
+screen and a number on the taskbar; Call in a conversation calls from this
+phone; the message button on a call or a contact opens their conversation.
+**Calendar** is the shop's calendar, bookings and to-dos, in a tab of its own.
+
+**Signing in** is the browser's. The app asks to open it; signed in to JobCount
+there (the owner or the front desk), Messages and the calendar open here, under
+that person's name. Sign out in the browser, and they close here too. The phone
+itself works without it. Mechanics write from the browser.
+
+A quote, a work order, a customer open in the browser. A page that is open there
+already comes to the front instead of opening twice (Windows, Chrome or Edge).
 
 **Phone only / Phone and Messages**: the button at the top of the phone makes
 the window small (one thing at a time, tabs at the bottom) or wide (both side
@@ -61,7 +69,8 @@ Workflow:
 
 ```powershell
 npm run show           # the app on a made-up shop, pretended calls (menu "Demo")
-npm run check          # goes through the app by itself: calls, texts, sign-in, window
+npm run check          # goes through the app by itself: calls, texts, calendar, sign-in, window
+npm run check:browser  # one tab for one page, in a real Chrome (a window opens for ten seconds)
 ```
 
 Needs the `jobcount` repo beside this one and a local MongoDB. Nothing is sent
@@ -110,8 +119,11 @@ cleared and a fresh one is minted against the new server.
 - **renderer/app.js** is the softphone state machine. Twilio Voice SDK
   runs here alongside the call UI. **renderer/shell.js** is what stands
   around it: the tabs, Messages beside the phone, notices, unread counts.
-- **messages/** shows the shop's web Messages in a view of their own, with a
-  browser profile of their own; `controller.js` says what the page may do.
+- **messages/** shows the shop's web Messages and calendar in views of their
+  own, with a browser profile of their own; `controller.js` says what the pages
+  may do, `signIn.js` how the person's browser signs them in.
+- **browserTab.js** opens a page of the site in the browser, in the tab that has
+  it already.
 - **shared/look.css** holds every colour and letter.
 
 ---

@@ -2,10 +2,11 @@
 // scripts/checkApp.js
 //
 //   npm run check                    every part, at the same time (about half a minute)
-//   node scripts/checkApp.js calls   one part: calls | messages | signin | window
+//   node scripts/checkApp.js calls   one part: calls | messages | calendar | signin | window
 //
 // Runs the real app on the demo shop (scripts/preview) and goes through it as the person at the desk does: a call
-// rings, is answered, muted, put away; a customer writes; someone signs in, or can't; the window is made small.
+// rings, is answered, muted, put away; a customer writes; a booking is made and moved; someone signs in through the
+// browser, or can't; the window is made small.
 // Nothing is sent or called, and nothing appears on the screen of the person working at this PC.
 "use strict";
 const fs = require("fs");
@@ -13,7 +14,7 @@ const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { launch, wait } = require("./preview/drive");
-const { signInShop } = require("./preview/signInShop");
+const { door } = require("./preview/door");
 
 let bad = 0;
 const ok = (yes, what, detail = "") => {
@@ -26,7 +27,7 @@ const press = (id) => `document.getElementById(${JSON.stringify(id)}).click()`;
 const seen = (id) => `(() => { const e = document.getElementById(${JSON.stringify(id)}); return !!e && e.offsetParent !== null && e.getBoundingClientRect().height > 0 })()`;
 const last = "__preview.calls[__preview.calls.length - 1]";
 const state = 'document.getElementById("callHero").dataset.state';
-const messagesAre = (s) => `${text("settingsMessages")} === ${JSON.stringify(s)}`;
+const messagesAre = (s) => `${text("settingsMessages")}.startsWith(${JSON.stringify(s)})`;
 
 const PARTS = {
   async calls(port) {
@@ -159,7 +160,25 @@ const PARTS = {
       await m.run("(() => { const a = document.createElement('a'); a.href = '/mechanic-manager/shops/x/work-orders/1'; document.body.append(a); a.click() })()");
       await m.run("(() => { location.href = 'https://example.com/elsewhere' })()");
       await wait(700);
-      ok(app.said(/\[opened\] http:\/\/127\.0\.0\.1:\d+\/mechanic-manager\/shops\/x\/work-orders\/1/) && app.said(/\[opened\] https:\/\/example\.com\/elsewhere/) && (await m.run("!!window.JCPhoneApp")), "a work order or another site opens in the browser; Messages stay");
+      ok(app.said(/\[opened\] \S+\/browser\/open#to=\/mechanic-manager\/shops\/x\/work-orders\/1&m=jc-/) && app.said(/\[opened\] https:\/\/example\.com\/elsewhere/) && (await m.run("!!window.JCPhoneApp")), "a work order opens in the browser, in its own tab; another site there too; Messages stay");
+
+      await p.run('Shell.openMessages({ phone: "+19195550122" })');
+      await m.until("document.getElementById('smsHeaderName').textContent.includes('Devon')", "Devon's chat");
+      await m.until("/F-150/.test((document.querySelector('.jcp-car:not([hidden])') || {}).textContent)", "his car's line"); // the panel of the chat before is there for a moment
+      await m.run("document.querySelector('.jcp-car').click()");
+      await m.until("[...document.querySelectorAll('#convCards button')].some((b) => /Quote/.test(b.textContent))", "+ Quote");
+      await m.run("[...document.querySelectorAll('#convCards button')].find((b) => /Quote/.test(b.textContent)).click()");
+      await m.until("!!document.getElementById('nqConcern')", "the new quote");
+      await wait(900); // its buttons are wired when their cars have come: a hand is slower than that
+      await m.run("document.getElementById('nqConcern').value = 'Rear brake pads'; document.querySelector('[data-nq=\"go\"]').click()");
+      for (let i = 0; i < 100 && !app.said(/open#to=\/mechanic-manager\/shops\/\w+\/quick-estimate\/[0-9a-f]{24}/); i++) await wait(100);
+      ok(app.said(/open#to=\/mechanic-manager\/shops\/\w+\/quick-estimate\/[0-9a-f]{24}/) && !(await m.run("!!document.getElementById('nqConcern')")), "+ Quote: made from the chat, it opens in the browser at once", await m.run("(document.querySelector('[data-nq=\"msg\"]') || {}).textContent || 'the window is closed'"));
+      await p.run('Shell.openMessages({ phone: "+19195550166" })');
+      await m.until("document.getElementById('smsHeaderName').textContent.includes('Alexander') && !!document.querySelector('.jcp-pills:not([hidden])')", "a regular's chat");
+      const foot = await m.run("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { bar: innerHeight - r('.jcp-pills').top, box: innerHeight - r('#smsInput').bottom, list: r('#smsMessageList').height, name: r('.conv-row.is-active .conv-name').width } })()");
+      ok(foot.bar < 140 && foot.box >= 0 && foot.list > 300 && foot.name > 100, "31 cars, closed channels, a person answering: one line over the typing box, the chat keeps its room", JSON.stringify(foot));
+      await p.run('Shell.openMessages({ phone: "+19195550144" })');
+      await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "back to Walter");
 
       await p.run("location.reload()");
       await p.until(online, "the phone's page again", 15000);
@@ -172,59 +191,116 @@ const PARTS = {
     } finally { await app.stop(); }
   },
 
-  async signin(port) {
-    const shop = await signInShop(require("./preview/drive").SERVER, port + 1000);
-    const app = await launch({ port, env: { PREVIEW_SIGNED_OUT: "1" }, server: shop.url });
+  async calendar(port) {
+    const app = await launch({ port });
     const p = app.phone;
-    const signIn = async (who, password) => {
-      const m = await app.messages();
-      await m.until("location.pathname === '/login' && document.querySelector('form[action=\"/login\"] [name=password]')", "the sign-in page");
-      await m.run(`(() => { const f = document.querySelector('form[action="/login"]'); f.username.value = ${JSON.stringify(who)}; f.password.value = ${JSON.stringify(password)}; HTMLFormElement.prototype.submit.call(f) })()`);
-      return m;
-    };
     try {
       await p.until(online, "online", 15000);
-      await p.until(messagesAre("Not signed in"), "the sign-in");
-      ok(true, `nobody signed in: the site's sign-in page shows beside the phone${shop.real ? " (the real page)" : ""}`);
-      let m = await signIn("sam", "wrong");
-      await m.until("!!document.getElementById('wrong')", "the refusal");
-      ok(await p.run(messagesAre("Not signed in")), "a wrong password: the page says so, the phone goes on");
-      await signIn("sam", "right");
-      await p.until(messagesAre("Signed in"), "signed in");
-      ok(await (await app.messages()).run("location.pathname.endsWith('/phone') && location.search === '?app=1'"), "the right one: straight to Messages, past the site's own first page");
+      await p.until(messagesAre("Signed in"), "Messages", 15000);
+      await p.run('PhoneApp.show("calendar")');
+      const c = await app.calendar();
+      await c.until("document.visibilityState === 'visible' && document.querySelector('[data-booking-id]')", "the month with its booking", 12000);
+      const fits = await c.run("({ w: document.documentElement.scrollWidth - innerWidth, nav: !!document.querySelector('nav.navbar') && getComputedStyle(document.querySelector('nav.navbar')).display, week: document.querySelector('.bk-cell').getBoundingClientRect().height })");
+      ok(fits.w <= 0 && fits.nav === "none", "the Calendar tab: the shop's calendar, without the site around it, nothing sticks out", JSON.stringify(fits));
 
-      await fetch(shop.url + "/__sign-out", { method: "POST" });
-      await (await app.messages()).run("window.loadConversations && loadConversations(true); 0").catch(() => {});
-      await p.until(messagesAre("Not signed in"), "signed out", 10000);
-      ok(true, "the sign-in runs out: the sign-in page comes back by itself");
+      await c.run("document.querySelector('[data-booking-id]').click()");
+      await c.until("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Confirmed'); return b && b.offsetParent })()", "the booking");
+      await c.run("[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Confirmed' && x.offsetParent).click()");
+      await c.until("fetch(location.pathname + '.json?from=2026-01-01&to=2027-12-31').then((r) => r.json()).then((d) => JSON.stringify(d).includes('confirmed'))", "the server has it");
+      ok(true, "a booking opens, and Confirmed is kept");
+      await c.run("document.querySelector('[data-convo-embed]').click()");
+      await c.until("(() => { const f = document.querySelector('.cx-chat iframe'); return f && f.contentDocument && /Priya/.test(f.contentDocument.body.textContent) })()", "the conversation over it", 12000);
+      ok(true, "Conversation on a booking opens the chat over the calendar");
+      await c.run("document.querySelector('.cx-chat-x').click()");
 
-      await signIn("guest", "right");
-      await p.until(messagesAre("Did not open"), "no way in");
-      ok((await p.run(text("messagesReason"))).includes("doesn't open the messages") && (await p.run(seen("btnMessagesOther"))) && !(await p.run(seen("btnMessagesRetry"))), "an account without this shop's Messages: said plainly, with another account offered");
-      await p.run(press("btnMessagesOther"));
-      await p.until(messagesAre("Not signed in"), "the sign-in for another account");
-      await signIn("sam", "right");
-      await p.until(messagesAre("Signed in"), "signed in again");
-      ok(true, "another account signs in");
+      const made = await c.run("fetch(location.pathname, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ walkInFirstName: 'Wanda', walkInLastName: 'Walkin', walkInPhone: '919' + String(Date.now()).slice(-7), scheduledAt: new Date(Date.now() + 3 * 864e5).toISOString(), durationMinutes: 60, reason: 'Check ' + Date.now() }) }).then((r) => r.json())");
+      const id = made && made.booking && made.booking._id;
+      ok(!!made.ok && !!id, "a new booking is taken", JSON.stringify(made).slice(0, 200));
+      ok(await c.run(`fetch(location.pathname + '/${id}', { method: 'DELETE', headers: { Accept: 'application/json' } }).then((r) => r.ok)`), "…and can be deleted, as on the computer");
 
-      shop.close();
+      await p.run('__preview.ring({ from: "+19195550111" })');
+      ok((await p.run(seen("callBarAnswer"))) && (await p.run(text("callBarName"))) === "Maria Lopez", "a call rings in a bar over the calendar");
+      await p.run(press("callBarDecline"));
+
+      await c.run("(() => { const a = document.createElement('a'); a.href = location.pathname.replace(/bookings$/, 'phone#messages/p/9195550122'); document.body.append(a); a.click() })()");
+      const m = await app.messages();
+      await p.until('document.body.dataset.view !== "calendar"', "away from the calendar");
+      await m.until("document.visibilityState === 'visible' && document.getElementById('smsHeaderName').textContent.includes('Devon')", "Devon's chat");
+      ok(true, "a link to a conversation leads to Messages, in the app");
+      await p.run('Shell.openMessages({ phone: "+19195550133" })');
+      await m.until("document.getElementById('smsHeaderName').textContent.includes('Priya') && [...document.querySelectorAll('a[href*=\"/bookings\"]')].some((a) => a.offsetParent)", "her booking in the chat");
+      await m.run("[...document.querySelectorAll('a[href*=\"/bookings\"]')].find((a) => a.offsetParent).click()");
+      await p.until('document.body.dataset.view === "calendar"', "the calendar from the chat");
+      await c.until("document.visibilityState === 'visible'", "in front");
+      ok(!app.said(/\[opened\] \S*bookings/), "the calendar button in a chat opens it in the app, not in the browser");
+      ok(!p.errors.length && !c.errors.length, "no errors in either page", [...p.errors, ...c.errors].slice(0, 3).join("\n        "));
+    } finally { await app.stop(); }
+  },
+
+  async signin(port) {
+    const shop = await door(require("./preview/drive").SERVER, port + 1000);
+    const app = await launch({ port, env: { PREVIEW_SIGNED_OUT: "1" }, server: shop.url });
+    const p = app.phone;
+    const opens = () => (app.words.join("").match(/\[opened\] \S+browser\/connect/g) || []).length;
+    const as = async (page, who) => { await page.until(`!!document.querySelector('form[action$="/${who}"]')`, "the sign-in page"); await page.run(`document.querySelector('form[action$="/${who}"]').submit()`); };
+    const asks = `${seen("btnSignIn")}`;
+    try {
+      await p.until(online, "online", 15000);
+      await p.until(asks, "the question");
+      ok(!(await p.run('!!document.querySelector("input[type=password]")')) && (await p.run(messagesAre("Not signed in"))), "nobody signed in: the window asks for the browser, and has no password field of its own");
+      ok(await p.run('!document.getElementById("btnDial").disabled') && (await p.run(online)), "…the phone works all the same");
+      await p.run(press("btnSignIn"));
+      let tab = await app.browser("/login");
+      ok((await p.run(text("btnSignIn"))) === "Open it again", "the browser opens on the ordinary sign-in; the window waits for it");
+
+      await as(tab, "mike");
+      await tab.until("/doesn.t open that shop/.test(document.body.textContent) && !document.getElementById('other').hidden", "the refusal");
+      ok(await p.run(asks), "a mechanic: told in the browser that this account doesn't open it; the app stays shut");
+      await tab.run("document.querySelector('#other button').click()");
+      await as(tab, "rita");
+      await p.until(messagesAre("Signed in as Rita"), "signed in", 12000);
+      ok(true, "somebody else signs in there, the front desk: the app goes on by itself, under her name");
+      await tab.until("location.pathname === '/' && /Signed in as/.test(document.body.textContent)", "JobCount in the tab");
+      ok(true, "…and the browser is left on JobCount, signed in");
+      const m = await app.messages();
+      await m.until("window.JCPhoneApp && document.querySelector('.conv-row')", "the chats");
+      ok((await m.run("fetch(location.pathname.replace(/phone$/, 'settings')).then((r) => r.status)")) === 403, "the app's sign-in opens Messages and the calendar, not the shop's other pages");
+
+      shop.shut();
       await p.run("jobcountPhone.messages.reload()");
       await p.until(messagesAre("Did not open"), "no server");
       ok((await p.run(text("messagesReason"))).includes("Couldn't reach"), "no answer from the server: said in words");
       await shop.open();
-      await p.until(messagesAre("Signed in"), "back by itself", 12000);
+      await p.until(messagesAre("Signed in as Rita"), "back by itself", 12000);
       ok(true, "the server is back: Messages open by themselves, still signed in");
+
+      await tab.run("location.href = '/logout'");
+      await tab.until("location.pathname === '/login'", "signed out there");
+      await wait(10500); // the site remembers a sign-in for ten seconds
+      await (await app.messages()).run("fetch(location.pathname.replace(/phone$/, 'phone/queue')).then(() => 0)").catch(() => {});
+      await p.until(asks, "the question again", 8000);
+      ok((await p.run(text("signInReason"))).includes("has ended"), "signed out in the browser: the app closes Messages and asks again");
+      await as(tab, "rita");
+      await tab.until("location.pathname === '/'", "signed in there again");
+      const before = opens();
+      await p.run(press("btnSignIn"));
+      await p.until(messagesAre("Signed in as Rita"), "one press", 12000);
+      ok(opens() === before + 1, "signed in there already: one press, and Messages are back");
+
+      await p.run("window.confirm = () => true");
+      await p.run(press("btnMessagesAccount"));
+      await p.until(asks, "signed out here");
+      ok(await tab.run("fetch('/').then((r) => r.text()).then((t) => /Signed in as/.test(t))"), "Sign out in the app: the browser stays signed in");
 
       await p.run(press("btnPhoneOnly")); // the window was moved: it has a place to keep
       await wait(900);
-      await p.run("window.confirm = () => true");
       await p.run(press("btnUnpair"));
       await p.until('document.body.dataset.screen === "pairing"', "unpaired");
       const cfg = JSON.parse(fs.readFileSync(path.join(app.data, "phone-config.json"), "utf8"));
-      ok(!cfg.deviceTokenEncrypted && !cfg.shopId && !!cfg.windowBounds, "unpaired: the shop is gone from this PC, the window keeps its place", Object.keys(cfg).join());
-      ok(!(await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json())).some((t) => t.url.startsWith(shop.url)), "and its Messages are closed");
+      ok(!cfg.deviceTokenEncrypted && !cfg.shopId && !cfg.messagesPerson && !!cfg.windowBounds, "unpaired: the shop is gone from this PC, the window keeps its place", Object.keys(cfg).join());
+      ok(!(await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json())).some((t) => /\/phone\?app=1/.test(t.url)), "and its Messages are closed");
       ok(!p.errors.length, "no errors in the phone's page", p.errors.slice(0, 3).join("\n        "));
-    } finally { await app.stop(); shop.close(); }
+    } finally { await app.stop(); shop.shut(); }
   },
 
   async window(port) {

@@ -5,14 +5,17 @@
 // called) and keeps it away from the JobCount Phone installed on the same PC:
 //
 //   - its own data folder, so the installed app's pairing, window and single-instance lock are not touched
-//   - pairs itself with the demo shop, and signs Messages in as its made-up owner
+//   - pairs itself with the demo shop
+//   - links open in this PC's browser, as in the installed app: Messages are signed in there (made-up people)
 //   - calls are pretended (fakeTwilio.js); a "Demo" menu makes a customer call or text
 //
 //   PREVIEW_DATA    the data folder      PREVIEW_SERVER   the demo shop's address
-//   PREVIEW_SIGNED_OUT=1   leave Messages at the sign-in page
 //   PREVIEW_QUIET=1        for scripts/checkApp.js: the windows are really there but not seen and never take the
-//                          keyboard, links and notices are written down instead of opened, the volume keys stay the
-//                          PC's own. `console.log("[front] 0")` in the phone's page plays "another window is in front".
+//                          keyboard, notices are written down instead of shown, the volume keys stay the PC's own.
+//                          `console.log("[front] 0")` in the phone's page plays "another window is in front".
+//                          The person's browser is played too: every link opens a hidden window of a profile of its
+//                          own, and is written down. The app's button is pressed and the demo's owner signs in there by
+//                          itself; PREVIEW_SIGNED_OUT=1 leaves both to the script.
 "use strict";
 const path = require("path");
 if (process.env.PREVIEW_QUIET) quiet();
@@ -47,10 +50,10 @@ app.on("browser-window-created", (_e, win) => {
 
 app.whenReady().then(async () => {
   session.defaultSession.setPreloads([path.join(__dirname, "fakeTwilio.js")]);
-  if (!process.env.PREVIEW_SIGNED_OUT) {
-    // What the person does once on the sign-in page: the demo shop has no passwords, it has an address that signs in.
-    const ses = session.fromPartition("persist:messages");
-    await ses.fetch(SERVER + "/__sandbox/sign-in", { redirect: "follow" }).catch((e) => console.error("[preview] sign-in:", e.message));
+  if (process.env.PREVIEW_QUIET && !process.env.PREVIEW_SIGNED_OUT) {
+    const press = setInterval(async () => {
+      if (await inPhone('(() => { const b = document.getElementById("btnSignIn"); if (!b || !b.offsetParent) return false; b.click(); return true })()')) clearInterval(press);
+    }, 200);
   }
   const ring = (o) => inPhone(`window.__preview.ring(${JSON.stringify(o)})`);
   const text = (who, body) => post(`/__sandbox/text-in?who=${who}&body=${encodeURIComponent(body)}`).catch(() => {});
@@ -95,6 +98,7 @@ function quiet() {
     focus() {}
     isFocused() { return front; }
   }
+  Object.defineProperty(QuietWindow, "name", { value: "BrowserWindow" }); // getAllWindows() knows a window by it
   // Not a child of the real one: Electron hands back its own object for that, and it would show.
   class QuietNotice {
     constructor(o) { this.o = o; }
@@ -105,7 +109,15 @@ function quiet() {
   const instead = {
     BrowserWindow: QuietWindow,
     Notification: QuietNotice,
-    shell: new Proxy(real.shell, { get: (t, k) => (k === "openExternal" ? async (url) => say("[opened] " + url) : t[k]) }),
+    shell: new Proxy(real.shell, { get: (t, k) => (k === "openExternal" ? async (url) => {
+      say("[opened] " + decodeURIComponent(url));
+      if (!url.startsWith("http://127.0.0.1:")) return;
+      const tab = new real.BrowserWindow({ show: false, webPreferences: { partition: "demo-browser", backgroundThrottling: false } });
+      if (!process.env.PREVIEW_SIGNED_OUT) tab.webContents.on("did-finish-load", () => {
+        if (new URL(tab.webContents.getURL()).pathname === "/login") tab.webContents.executeJavaScript("document.querySelector('form[action$=\"/sam\"]').submit()").catch(() => {});
+      });
+      tab.loadURL(url).catch(() => {});
+    } : t[k]) }),
     globalShortcut: { register: () => true, unregister() {}, unregisterAll() {} },
   };
   const electron = new Proxy(real, { get: (t, k) => instead[k] || t[k] });

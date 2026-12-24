@@ -2,8 +2,8 @@
 
 ## Repo profile
 main: D:\dev\jobcount-phone-desktop - every session works here; nothing runs from it by itself: a start takes what is on disk (`npm run show`), the shops' PCs take a release
-checks: per turn `npm run check` (the real app on the demo shop, every part at once, half a minute, nothing appears on the screen) and a look at what changed · before a push also `npx electron-builder --win dir -c.directories.output=<a scratch folder>` and a start of what it made with `--user-data-dir=<another>`
-show: the app's own window on the demo shop (http://127.0.0.1:4110) · `npm run show` (`-- --fresh` from nothing; a change shows after closing it and starting again)
+checks: per turn `npm run check` (the real app on the demo shop, every part at once, half a minute, nothing appears on the screen) and a look at what changed; `npm run check:browser` when src/browserTab.js or the site's deskTabs.js changed (a Chrome window opens for ten seconds) · before a push also `npx electron-builder --win dir -c.directories.output=<a scratch folder>` and a start of what it made with `--user-data-dir=<another>`
+show: the app's own window on the demo shop (http://127.0.0.1:4110) · `npm run show` (`-- --fresh` from nothing; run it again after a change, it closes the one before; Messages sign in through this PC's browser on the demo's sign-in page: Rita, Sam or Mike)
 hot files: src/renderer/app.js, src/renderer/index.html, src/renderer/styles.css
 release: Settings > Publish Update in `npm run dev` (bumps, commits, tags v*, pushes; GitHub Actions builds the installer; a PC takes it when somebody presses Check now, then Install & Restart) - only at Dmytro's word
 people: Dmytro; Claude Code sessions and Svit
@@ -16,8 +16,9 @@ that drops or doesn't ring is the worst thing this app can do.
 - `src/main.js`: the window, tray, menu, the device key (encrypted by Windows), updates.
 - `src/renderer/app.js`: the phone. Calls, hold, transfer, group, sound, reconnecting. `shell.js`: what stands around it
   (the tabs, where Messages lie, the bar of a call, notices of new texts, unread counts).
-- `src/messages/`: Messages. `controller.js` says how it signs in and what the page may ask of the app; read its head
-  before changing either.
+- `src/messages/`: Messages and the calendar, two web pages in views of their own. `controller.js` says what they may ask
+  of the app, `signIn.js` how the person's browser signs them in; read their heads before changing either.
+- `src/browserTab.js`: quotes, work orders and customers open in the browser, in the tab that has them already.
 - `src/shared/look.css`, `look.js`: every colour and letter, for all three windows. A sheet names a variable, never a
   colour. It is the phone app's Eagle look (`jobcount-phone-mobile` `src/look.ts`).
 - `src/group/`, `src/transcript/`: windows of their own, opened from a call.
@@ -29,8 +30,14 @@ that drops or doesn't ring is the worst thing this app can do.
 - **Messages is the web page** of `D:\dev\jobcount` `views/mechanic-manager/phone/console.ejs`, in its phone-app dress
   (`?app=1`). The app only adds styles (`src/messages/pageLook.js`) and answers what the page posts to
   `window.ReactNativeWebView`. A new kind of message there needs a `case` in `controller.js`, or the button does nothing.
-- **Messages sign in with a person's account, not with the device key.** The server refuses the key for computers on
-  purpose (`models/PhoneDevice.js` `mobileApp`, review 2026-11-14). The site's sign-in lasts 5 days.
+- **The browser signs the app in** (Dmytro, 2026-12-23), never the device key alone: the server refuses that on purpose
+  (`models/PhoneDevice.js` `mobileApp`, review 2026-11-14). The server's half is jobcount `utils/phoneBrowserLink.js`, and
+  what such a session may open is `utils/phoneAppSession.js` (ALLOW, ALLOW_DESK): a page that calls a NEW address works in
+  the browser and answers 403 here until that list has a line for it. The site's sign-in lasts 5 days, and so does this.
+- **jobcount goes first.** A desktop release that needs something new on the server waits for the server's deploy: the shops'
+  PCs talk to jobcount.org, not to this PC.
+- jobcount.org is behind Cloudflare: a script's request (Node's fetch) is refused there, the app's own (Chromium) is not.
+  So the app asks through `session.fetch`, not through Node.
 - The Messages view lies OVER the window's page: nothing drawn in the page can stand on top of it. Words that must be
   seen while it is open go in the bar above it (`#messagesPane`).
 - `ipcMain` handlers go through `handle()` in main.js: they answer this app's own pages only. Keep it so: a web page

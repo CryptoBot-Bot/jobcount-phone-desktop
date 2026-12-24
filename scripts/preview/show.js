@@ -6,8 +6,8 @@
 //
 // Starts the demo shop (jobcount scripts/phoneAppSandbox.js on :4110) if it is not running, then the app with
 // hook.js: the real program, made-up customers, pretended calls. The JobCount Phone installed on this PC is not
-// touched. The menu "Demo" makes a customer call or text. A code change shows after closing (tray icon > Quit) and
-// starting again. Stop the demo shop: curl -X POST http://127.0.0.1:4110/__sandbox/stop
+// touched. The menu "Demo" makes a customer call or text. Messages are signed in through this PC's own browser, on the
+// demo shop's sign-in page: Rita, Sam or Mike, no passwords. A code change shows after running this again. Stop the demo shop: curl -X POST http://127.0.0.1:4110/__sandbox/stop
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -47,10 +47,25 @@ async function start({ data, server = SERVER, args = [], env = {}, stdio = "igno
 
 module.exports = { start, demoShop, SERVER, ROOT };
 
+// The one shown before makes room: it runs the code as it was, and two of them can't share a data folder.
+function closeShown(note) {
+  const pid = fs.existsSync(note) ? Number(fs.readFileSync(note, "utf8")) : 0;
+  if (!pid) return;
+  try {
+    // Only if that number is still our Electron: Windows gives numbers out again.
+    if (/electron\.exe/i.test(execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8" }))) execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+  } catch {
+    // gone already
+  }
+  fs.rmSync(note, { force: true });
+}
+
 if (require.main === module) {
-  const data = path.join(os.tmpdir(), "jobcount-phone-show");
-  if (process.argv.includes("--fresh")) fs.rmSync(data, { recursive: true, force: true });
+  const data = path.join(os.tmpdir(), "jobcount-phone-show"), note = data + ".pid";
+  closeShown(note);
+  if (process.argv.includes("--fresh")) fs.rmSync(data, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   start({ data }).then((p) => {
+    fs.writeFileSync(note, String(p.pid));
     p.unref();
     console.log(`JobCount Phone is open on the demo shop (${SERVER}). The menu "Demo" makes a customer call or text.`);
   }).catch((e) => {

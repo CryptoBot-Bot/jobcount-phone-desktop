@@ -68,24 +68,30 @@ async function launch({ port, env = {}, data = "", server = SERVER } = {}) {
       await wait(150);
     }
   };
+  const isMessages = (u) => u.startsWith(server) && /\/phone\?app=1/.test(u);
+  const isCalendar = (u) => u.startsWith(server) && /\/shops\/\w+\/bookings/.test(u);
   const phone = await find((u) => /renderer\/index\.html/.test(u));
   return {
     phone, find, words, data: own,
     said: (re) => re.test(words.join("")),
-    messages: (ms) => find((u) => u.startsWith(server), ms),
+    messages: (ms) => find(isMessages, ms),
+    calendar: (ms) => find(isCalendar, ms),
+    /** A page of the played browser (hook.js PREVIEW_QUIET), by a word of its address. */
+    browser: (word, ms) => find((u) => u.startsWith(server) && !isMessages(u) && !isCalendar(u) && u.includes(word), ms),
     /** The window as a person sees it: the phone's page with the Messages view laid where it stands. */
     async picture(file) {
       const sharp = require("sharp");
       const base = await phone.picture();
       const scale = (await sharp(base).metadata()).width / (await phone.run("innerWidth"));
       const at = await phone.run('(() => { const r = document.getElementById("messagesHere").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } })()');
-      const t = (await targets()).find((x) => x.type === "page" && x.url.startsWith(server));
+      const over = (await phone.run("document.body.dataset.view")) === "calendar" ? isCalendar : isMessages;
+      const t = (await targets()).find((x) => x.type === "page" && over(x.url));
       const parts = [];
       if (t && at.w > 0 && (await phone.run('!document.getElementById("shell").hidden'))) {
         const m = await Page.open(t);
         if ((await m.run("document.visibilityState")) === "visible") {
-          const over = await sharp(await m.picture()).resize(Math.round(at.w * scale), Math.round(at.h * scale), { fit: "fill" }).png().toBuffer();
-          parts.push({ input: over, left: Math.round(at.x * scale), top: Math.round(at.y * scale) });
+          const laid = await sharp(await m.picture()).resize(Math.round(at.w * scale), Math.round(at.h * scale), { fit: "fill" }).png().toBuffer();
+          parts.push({ input: laid, left: Math.round(at.x * scale), top: Math.round(at.y * scale) });
         }
         m.ws.close();
       }
