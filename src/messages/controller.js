@@ -5,37 +5,41 @@
 // it: texts, Yelp, Instagram, the customer and car cards, call cards, bookings, quotes, Alex's replies. The phone app
 // does the same (jobcount-phone-mobile src/screens/MessagesScreen.tsx).
 //
-// HOW IT SIGNS IN. With a person's own JobCount account, once, on the site's own sign-in page, exactly as in a
-// browser; the texts they send carry their name. NOT with this PC's device key: the server refuses that for computers
-// on purpose (review of 2026-11-14, jobcount models/PhoneDevice.js `mobileApp`: the key lies in a file on a shared
-// PC, and trading it for the owner's Messages would open them to whoever finds it). The sign-in is kept in a browser
-// profile of its own ("persist:messages"), apart from the phone's, and ends with "Sign out" or an unpairing.
+// The shop's calendar is the second page, in a view of its own (the Calendar tab); both stay loaded, one shows.
 //
-// WHAT THE PAGE MAY DO here: say what is unread and which conversation is open, ask to call a number, copy a text,
-// save a photo or a file where the person says, open a link in the PC's browser. It may go to the Messages page and the sign-in pages of the shop's own server;
-// every other address opens in the browser.
+// HOW IT SIGNS IN. Through the person's own browser on this PC (signIn.js; owner, 2026-12-23): the app has no password
+// field. The texts sent here carry that person's name, and when the browser's sign-in ends, this ends. NOT with this
+// PC's device key alone: the server refuses that on purpose (review of 2026-11-14, jobcount models/PhoneDevice.js
+// `mobileApp`: the key lies in a file on a shared PC). The session is kept in a browser profile of its own
+// ("persist:messages"), apart from the phone's; it opens Messages and the calendar of this shop and nothing else.
+//
+// WHAT THE PAGES MAY DO here: say what is unread and which conversation is open, ask to call a number, copy a text,
+// save a photo or a file where the person says, lead from one to the other. Every other address, a quote, a work
+// order, a customer, opens in the person's browser, in the tab that has it already (src/browserTab.js).
 //
 // The states the window shows (src/renderer/shell.js):
 //   off       not paired: there is no server yet
 //   opening   the page is on its way (never for good: OPENING_LIMIT_MS ends it)
-//   signin    the site's sign-in page is showing
+//   signin    nobody is signed in: the window asks for the browser. `waiting`: it is open, and we wait for it
 //   ready     Messages are showing
-//   failed    they did not open; `reason` says why, `denied` = this account doesn't open them
+//   failed    they did not open; `reason` says why
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
 const { WebContentsView, Menu, app, clipboard, dialog, ipcMain, session, shell } = require("electron");
+const { openInBrowser } = require("../browserTab");
+const { createSignIn } = require("./signIn");
 const { pageWatch } = require("./pageWatch");
-const { messagesLook, signInLook } = require("./pageLook");
+const { messagesLook, calendarLook } = require("./pageLook");
 
 const PARTITION = "persist:messages";
 const OPENING_LIMIT_MS = 30000;
 const AGAIN_AFTER_S = [5, 15, 30, 60]; // the server didn't answer: tried again by itself, the last pause over and over
 const READY_WAIT_MS = 3500; // the page is up and has not said "ready" (a server without the app's part): show it anyway
 
-// The site's pages a person may need between "not signed in" and "signed in".
-const SIGN_IN_PAGES = /^\/(login|logout|forgot|reset|verify-email|email-confirmation|account-pending|privacy|terms|sms-consent)(\/|-|$)/i;
+const STILL_IN_MS = 60000; // how soon the app hears that the browser signed out, when nobody touches it
+const CALENDAR_STALE_MS = 45000; // shown again after this long, the calendar asks for its bookings anew
 const CONVERSATION = /^#messages(\/(c\/[a-f0-9]{24}|p\/\d{10}|y\/[A-Za-z0-9_-]{1,64}|i\/\d{5,30}))?$/i;
 
 // A number the page may ask this phone to dial: digits, as a phone number is written. Never "client:…" or "queue:…"
@@ -74,20 +78,32 @@ async function saveFile(win, { name, data }) {
  * @param {object} o
  * @param {() => Electron.BrowserWindow | null} o.getWindow
  * @param {() => { serverUrl?: string, shopId?: string, shopName?: string, prefs?: { zoom?: number } }} o.getConfig
+ * @param {(person: string) => void} o.remember     who signed in, for the next start
  * @param {(event: object) => void} o.tellShell   what the window's own page should know
  */
-function createMessages({ getWindow, getConfig, tellShell }) {
+function createMessages({ getWindow, getConfig, remember, tellShell }) {
   let view = null;
-  let home = null; // { origin, page } of the shop this PC is paired with
-  let state = { phase: "off", reason: "", denied: false, unread: 0, thread: null };
-  let area = { x: 0, y: 0, width: 0, height: 0, visible: false };
+  let calendar = null; // { view, phase, hiddenAt }
+  let home = null; // { origin, page, calendar } of the shop this PC is paired with
+  let state = { phase: "off", reason: "", waiting: false, person: "", calendar: "off", calendarReason: "", unread: 0, thread: null };
+  let area = { x: 0, y: 0, width: 0, height: 0, visible: false, view: "messages" };
   let wanted = ""; // a conversation asked for before the page was up
   let limit = null;
   let again = null;
   let misses = 0; // tries in a row the server didn't answer
   let wasLooking = false;
   let crashes = [];
-  let signOuts = [];
+
+  const profile = () => session.fromPartition(PARTITION);
+  // Asks the server with this PC's device key, in the profile the pages live in: a cookie it answers with stays there.
+  async function ask(where, body = {}) {
+    const cfg = getConfig();
+    const r = await profile().fetch(new URL(where, cfg.serverUrl).href, {
+      method: "POST", headers: { Authorization: `Bearer ${cfg.deviceToken}`, "Content-Type": "application/json", Accept: "application/json", "ngrok-skip-browser-warning": "1" }, body: JSON.stringify(body),
+    });
+    return { status: r.status, data: await r.json().catch(() => null) };
+  }
+  const signIn = createSignIn({ ask, openBrowser: (url) => shell.openExternal(url).catch(() => {}) });
 
   const wc = () => (view && !view.webContents.isDestroyed() ? view.webContents : null);
   const run = (js) => wc()?.executeJavaScript(`try{${js}}catch(e){};0`).catch(() => {});
@@ -97,11 +113,19 @@ function createMessages({ getWindow, getConfig, tellShell }) {
     if (state.phase !== "opening") clearTimeout(limit);
     clearTimeout(again);
     if (state.phase === "ready" || state.phase === "signin") misses = 0;
+    if (state.phase !== "signin") state = { ...state, waiting: false };
     if (state.phase !== "ready") state = { ...state, unread: 0, thread: null };
     place();
     tellShell({ type: "state", ...state });
   }
-  const fail = (reason, denied = false) => set({ phase: "failed", reason, denied });
+  const fail = (reason) => set({ phase: "failed", reason });
+  // Nobody is signed in (any more): the window asks for the browser. What the pages show is nobody's now.
+  function needBrowser(reason) {
+    if (state.phase === "signin") return;
+    closeCalendar();
+    set({ phase: "signin", reason: reason ?? (getConfig().messagesPerson ? "The sign-in in the browser has ended." : ""), waiting: signIn.waiting() });
+  }
+  const noWayIn = () => needBrowser(`This account doesn't open the messages of ${getConfig().shopName || "this shop"}. In the browser, sign in with the account of the front desk or the owner.`);
   // The PC started before its internet did, the server is starting anew: nobody should have to press "Try again".
   function failForNow(reason) {
     fail(reason);
@@ -112,7 +136,7 @@ function createMessages({ getWindow, getConfig, tellShell }) {
   // They are on the screen and this window is the one in front. The page marks texts read only while this is true.
   function looking() {
     const win = getWindow();
-    return !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused() && area.visible && state.phase === "ready");
+    return !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused() && area.visible && area.view === "messages" && state.phase === "ready");
   }
   function look() {
     const now = looking();
@@ -128,10 +152,23 @@ function createMessages({ getWindow, getConfig, tellShell }) {
   const askFirst = () => run(`window.JCPhoneApp&&JCPhoneApp.askFirst&&JCPhoneApp.askFirst(${(getConfig().prefs || {}).askFirst === true})`);
 
   function place() {
-    if (!view) return;
-    const show = area.visible && (state.phase === "ready" || state.phase === "signin");
-    view.setBounds({ x: area.x, y: area.y, width: Math.max(1, area.width), height: Math.max(1, area.height) });
-    view.setVisible(show);
+    const lay = (v, show) => {
+      v.setBounds({ x: area.x, y: area.y, width: Math.max(1, area.width), height: Math.max(1, area.height) });
+      v.setVisible(show);
+    };
+    const open = area.visible && state.phase === "ready";
+    if (view) lay(view, open && area.view === "messages");
+    if (calendar) {
+      const show = open && area.view === "calendar" && calendar.phase === "ready";
+      lay(calendar.view, show);
+      if (!show) calendar.hiddenAt = calendar.hiddenAt || Date.now();
+      else if (calendar.hiddenAt) {
+        // Its bookings may have changed meanwhile. The open tab pressed again asks for them and keeps the month; with a
+        // booking's window open nothing is touched.
+        if (Date.now() - calendar.hiddenAt > CALENDAR_STALE_MS) calendar.view.webContents.executeJavaScript("(function(){if(document.querySelector('.bk-modal-backdrop:not([hidden]),.tdp-backdrop:not([hidden])'))return;var t=document.querySelector('.bk-tab.is-active');if(t)t.click()})();0").catch(() => {});
+        calendar.hiddenAt = 0;
+      }
+    }
     look();
   }
 
@@ -141,8 +178,30 @@ function createMessages({ getWindow, getConfig, tellShell }) {
     return !!(u && home && u.origin === home.origin);
   }
 
-  function build() {
-    const ses = session.fromPartition(PARTITION);
+  // A link the person pressed, on either page: to the other one, to the phone, or to their browser.
+  function follow(url) {
+    const u = parse(url);
+    if (/^tel:/i.test(url)) {
+      let written = url.slice(4);
+      try {
+        written = decodeURIComponent(written);
+      } catch {
+        // as it came
+      }
+      const phone = dialable(written);
+      if (phone) tellShell({ type: "call", phone, name: "" });
+    } else if (!u || !onServer(url)) openOutside(url);
+    else if (u.pathname === home.page && (!u.hash || CONVERSATION.test(u.hash))) {
+      tellShell({ type: "show", view: "messages" });
+      go(u.hash || "#messages");
+    } else if (u.pathname === home.calendar) {
+      openCalendar(u.search);
+      tellShell({ type: "show", view: "calendar" });
+    } else openInBrowser(u.href);
+  }
+
+  function makeView() {
+    const ses = profile();
     // The microphone (a text said aloud), the clipboard, a video at full size: for the shop's own server only.
     ses.setPermissionRequestHandler((contents, permission, done, details) => {
       const sound = permission === "media" && !(details.mediaTypes || []).includes("video");
@@ -152,51 +211,54 @@ function createMessages({ getWindow, getConfig, tellShell }) {
     ses.webRequest.onBeforeSendHeaders({ urls: ["https://*.ngrok-free.dev/*", "https://*.ngrok-free.app/*", "https://*.ngrok.io/*"] }, (d, done) =>
       done({ requestHeaders: { ...d.requestHeaders, "ngrok-skip-browser-warning": "1" } })
     );
-
-    view = new WebContentsView({
+    const v = new WebContentsView({
       webPreferences: { partition: PARTITION, preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true },
     });
-    view.setBackgroundColor("#EFEAF2");
-    view.setVisible(false);
-    getWindow().contentView.addChildView(view);
-    const contents = view.webContents;
-
-    contents.setWindowOpenHandler(({ url }) => {
-      openOutside(url);
+    v.setBackgroundColor("#EFEAF2");
+    v.setVisible(false);
+    getWindow().contentView.addChildView(v);
+    v.webContents.setWindowOpenHandler(({ url }) => {
+      follow(url);
       return { action: "deny" };
     });
+    // The right button of the mouse, as in a browser. (On a customer's text the page has a menu of its own.)
+    v.webContents.on("context-menu", (_e, p) => textMenu(v.webContents, p));
+    return v;
+  }
 
-    // Where a press on the page may lead: Messages, and the sign-in pages while signing in. The rest is the browser's.
+  // Where a page may take itself: nowhere but its own address. `own` is that address's path.
+  function guard(contents, own, onLost) {
     contents.on("will-navigate", (e) => {
+      if (!e.isMainFrame || (onServer(e.url) && parse(e.url).pathname === own())) return;
+      e.preventDefault();
+      follow(e.url);
+    });
+    contents.on("will-redirect", (e) => {
       if (!e.isMainFrame) return;
       const u = parse(e.url);
-      if (u && onServer(e.url) && (u.pathname === home.page || SIGN_IN_PAGES.test(u.pathname) || state.phase === "signin")) return;
+      if (!onServer(e.url)) {
+        e.preventDefault();
+        return fail(`The server answers at ${u ? u.origin : "another address"}, not ${home.origin}. Unpair this PC and pair it again with that address.`);
+      }
+      if (u.pathname === own()) return;
+      // The sign-in page, or any other the site sends a stranger to: the browser's, not ours.
       e.preventDefault();
-      openOutside(e.url);
+      onLost(/^\/login\/?$/i.test(u.pathname));
     });
+  }
 
-    contents.on("will-redirect", (e) => {
-      if (!e.isMainFrame || onServer(e.url)) return;
-      e.preventDefault();
-      const u = parse(e.url);
-      fail(`The server answers at ${u ? u.origin : "another address"}, not ${home.origin}. Unpair this PC and pair it again with that address.`);
-    });
+  function build() {
+    view = makeView();
+    const contents = view.webContents;
+    guard(contents, () => home.page, (signedOut) => (signedOut ? needBrowser() : noWayIn()));
 
     contents.on("did-navigate", (_e, url, code) => {
       const u = parse(url);
       if (!u || !onServer(url)) return;
       contents.setZoomFactor(Number((getConfig().prefs || {}).zoom) || 1);
-      if (u.pathname === home.page) {
-        if (code === 403 || code === 404) return fail(`This account doesn't open the messages of ${getConfig().shopName || "this shop"}.`, true);
-        if (code >= 400) return failForNow(`The server answered ${code}. Trying again by itself.`);
-        if (u.searchParams.get("app") !== "1") return load(u.hash); // landed on the page as the site shows it
-        return;
-      }
-      if (SIGN_IN_PAGES.test(u.pathname)) return set({ phase: "signin", reason: "", denied: false });
-      // Signed in, and the site went to its own first page: on to Messages. Sent there INSTEAD of Messages:
-      // this account has no way in.
-      if (state.phase === "signin") return load();
-      fail(`This account doesn't open the messages of ${getConfig().shopName || "this shop"}.`, true);
+      if (code === 401 || code === 403) return needBrowser();
+      if (code === 404 || u.pathname !== home.page) return noWayIn();
+      if (code >= 400) return failForNow(`The server answered ${code}. Trying again by itself.`);
     });
 
     contents.on("did-finish-load", () => {
@@ -222,20 +284,92 @@ function createMessages({ getWindow, getConfig, tellShell }) {
       if (crashes.length > 3) fail("Messages stopped several times in a row. Press Try again.");
       else load();
     });
+  }
 
-    // The right button of the mouse, as in a browser. (On a customer's text the page has a menu of its own.)
-    contents.on("context-menu", (_e, p) => textMenu(contents, p));
+  // ── the calendar ──
+  function closeCalendar() {
+    if (!calendar) return;
+    getWindow()?.contentView.removeChildView(calendar.view);
+    calendar.view.webContents.close();
+    calendar = null;
+    state = { ...state, calendar: "off", calendarReason: "" };
+  }
+  function calendarIs(phase, reason = "") {
+    if (!calendar) return;
+    calendar.phase = phase;
+    clearTimeout(calendar.limit);
+    set({ calendar: phase, calendarReason: reason });
+  }
+  // `search`: a booking to open, a day, a customer to book for (the page's own address parts).
+  function openCalendar(search = "") {
+    if (state.phase !== "ready") return;
+    if (calendar && calendar.phase !== "failed" && !search) return place();
+    if (!calendar) {
+      const v = makeView(), contents = v.webContents;
+      calendar = { view: v, phase: "opening", hiddenAt: 0, limit: null };
+      guard(contents, () => home.calendar, () => stillIn());
+      contents.on("dom-ready", () => {
+        if (parse(contents.getURL())?.pathname !== home?.calendar) return;
+        contents.setZoomFactor(Number((getConfig().prefs || {}).zoom) || 1);
+        if (calendar?.phase === "opening") calendarIs("ready");
+      });
+      contents.on("did-navigate", (_e, _url, code) => {
+        if (code === 401 || code === 403) stillIn();
+        if (code >= 400) calendarIs("failed", code === 403 ? "The server doesn't open its calendar to the app yet: it needs its own update." : `The server answered ${code}. Try again in a moment.`);
+      });
+      contents.on("did-fail-load", (_e, code, text, _url, isMainFrame) => {
+        if (isMainFrame && code !== -3) calendarIs("failed", `The calendar didn't load. Check the internet on this PC. (${text || code})`);
+      });
+      contents.on("render-process-gone", (_e, d) => d.reason !== "clean-exit" && calendarIs("failed", "The calendar stopped. Press Try again."));
+    }
+    calendarIs("opening");
+    calendar.limit = setTimeout(() => calendar?.phase === "opening" && calendarIs("failed", "The calendar took too long to open. Try again."), OPENING_LIMIT_MS);
+    calendar.view.webContents.loadURL(`${home.origin}${home.calendar}${search}`).catch(() => {});
+  }
+
+  // ── is the browser still signed in ──
+  let asking = false;
+  async function stillIn() {
+    if (asking || state.phase !== "ready") return;
+    asking = true;
+    try {
+      const r = await profile().fetch(`${home.origin}/phone-device/browser/still`, { headers: { Accept: "application/json" } });
+      const d = r.ok ? await r.json() : null;
+      if (d && d.ok && !d.signedIn) needBrowser();
+    } catch {
+      // no answer is not an answer: the pages say so themselves
+    }
+    asking = false;
+  }
+  setInterval(stillIn, STILL_IN_MS).unref?.();
+
+  // The button of the window: the browser, and on to Messages when it has signed us in.
+  async function throughBrowser() {
+    if (!home) return;
+    const { origin } = home;
+    const going = signIn.start(origin);
+    set({ phase: "signin", waiting: true, reason: "" });
+    try {
+      const { name } = await going;
+      remember(name);
+      state = { ...state, person: name };
+      load();
+      const win = getWindow(); // they were sent away from this window: bring them back to it
+      if (win && !win.isDestroyed()) win.focus();
+    } catch (e) {
+      if (!e.stopped && state.phase === "signin") set({ phase: "signin", waiting: false, reason: e.message });
+    }
   }
 
   function load(hash = "") {
     const cfg = getConfig();
     const base = parse(cfg.serverUrl || "");
     if (!base || !/^[a-f0-9]{24}$/i.test(cfg.shopId || "")) return set({ phase: "off", reason: "" });
-    home = { origin: base.origin, page: `/mechanic-manager/shops/${cfg.shopId}/phone` };
+    home = { origin: base.origin, page: `/mechanic-manager/shops/${cfg.shopId}/phone`, calendar: `/mechanic-manager/shops/${cfg.shopId}/bookings` };
     if (!view) build();
     const at = CONVERSATION.test(hash) ? hash : wanted || "#messages";
     wanted = "";
-    set({ phase: "opening", reason: "", denied: false });
+    set({ phase: "opening", reason: "", person: cfg.messagesPerson || "" });
     clearTimeout(limit);
     limit = setTimeout(() => {
       if (state.phase === "opening") failForNow("Messages took too long to open. Check the internet on this PC. Trying again by itself.");
@@ -250,21 +384,22 @@ function createMessages({ getWindow, getConfig, tellShell }) {
 
   // ── what the page says ──
   ipcMain.on("messages:page-script", (e) => {
-    const u = parse(e.senderFrame?.url || "");
+    if (calendar && e.sender === calendar.view.webContents) return void (e.returnValue = pageWatch(true) + calendarLook);
     if (!wc() || e.sender !== wc()) return void (e.returnValue = "");
     wasLooking = looking();
-    e.returnValue = u && SIGN_IN_PAGES.test(u.pathname) ? signInLook : pageWatch(wasLooking) + messagesLook;
+    e.returnValue = pageWatch(wasLooking) + messagesLook;
   });
 
   ipcMain.on("messages:page", (e, raw) => {
-    if (!wc() || e.sender !== wc() || !onServer(e.senderFrame?.url || "")) return;
+    const fromCalendar = !!calendar && e.sender === calendar.view.webContents;
+    if ((!fromCalendar && (!wc() || e.sender !== wc())) || !onServer(e.senderFrame?.url || "")) return;
     let m = null;
     try {
       m = JSON.parse(raw);
     } catch {
       return;
     }
-    if (!m || typeof m.type !== "string") return;
+    if (!m || typeof m.type !== "string" || (fromCalendar && m.type !== "http")) return;
     switch (m.type) {
       case "ready":
         set({ phase: "ready", reason: "" });
@@ -283,20 +418,9 @@ function createMessages({ getWindow, getConfig, tellShell }) {
         if (phone) tellShell({ type: "call", phone, name: String(m.name || "").slice(0, 80) });
         break;
       }
-      case "open": {
-        const url = String(m.url || "");
-        if (/^tel:/i.test(url)) {
-          let written = url.slice(4);
-          try {
-            written = decodeURIComponent(written);
-          } catch {
-            // as it came
-          }
-          const phone = dialable(written);
-          if (phone) tellShell({ type: "call", phone, name: "" });
-        } else openOutside(url);
+      case "open":
+        follow(String(m.url || ""));
         break;
-      }
       case "copy":
         clipboard.writeText(String(m.text || "").slice(0, 20000));
         tellShell({ type: "note", text: "Copied", kind: "success" });
@@ -310,16 +434,11 @@ function createMessages({ getWindow, getConfig, tellShell }) {
           );
         } else if (/^https?:$/.test(parse(m.url)?.protocol || "")) wc().downloadURL(m.url);
         break;
-      case "http": {
-        const now = Date.now();
-        console.warn(`[messages page] ${Number(m.status) || "no answer"} ${String(m.path || "").slice(0, 120)}${m.signedOut ? " -> sent to the sign-in page" : ""}`);
-        if (!m.signedOut || state.phase !== "ready") break;
-        // The sign-in ran out: the sign-in page, not a list that never loads. Twice in two minutes at most.
-        signOuts = signOuts.filter((t) => now - t < 120000);
-        if (signOuts.push(now) > 2) fail("Messages keep getting signed out on this PC. Press Try again and sign in.");
-        else load();
+      case "http":
+        console.warn(`[${fromCalendar ? "calendar" : "messages"} page] ${Number(m.status) || "no answer"} ${String(m.path || "").slice(0, 120)}${m.signedOut ? " -> sent to the sign-in page" : ""}`);
+        // Refused, or answered with the sign-in page: the browser may have signed out.
+        if (m.signedOut || m.status === 401 || m.status === 403) stillIn();
         break;
-      }
     }
   });
 
@@ -327,21 +446,26 @@ function createMessages({ getWindow, getConfig, tellShell }) {
     if (!CONVERSATION.test(hash)) return;
     if (state.phase !== "ready") {
       wanted = hash;
-      if (state.phase === "failed" && !state.denied) load();
+      if (state.phase === "failed") load();
       return;
     }
     wanted = "";
     run(`window.JCPhoneApp&&window.JCPhoneApp.go(${JSON.stringify(hash)})`);
   }
 
+  // The app's own session ends; the browser's stays as it is.
   async function signOut() {
+    signIn.stop();
+    if (home) await profile().fetch(`${home.origin}/phone-device/browser/leave`, { method: "POST" }).catch(() => {});
+    closeCalendar();
     if (view) {
       getWindow()?.contentView.removeChildView(view);
       view.webContents.close();
       view = null;
     }
     wanted = "";
-    await session.fromPartition(PARTITION).clearStorageData().catch((e) => console.warn("[messages] sign-out:", e.message));
+    remember("");
+    await profile().clearStorageData().catch((e) => console.warn("[messages] sign-out:", e.message));
   }
 
   return {
@@ -356,26 +480,36 @@ function createMessages({ getWindow, getConfig, tellShell }) {
         place();
       }
     },
-    reload: () => load(),
+    /** Ctrl+R and "Try again": what is in front, anew. */
+    reload() {
+      if (area.view === "calendar" && calendar && state.phase === "ready") {
+        calendarIs("opening");
+        calendar.view.webContents.reload();
+      } else if (state.phase !== "signin") load();
+    },
     setArea(a, zoom = 1) {
       const n = (v) => Math.max(0, Math.round((Number(v) || 0) * zoom));
-      area = { x: n(a.x), y: n(a.y), width: n(a.width), height: n(a.height), visible: !!a.visible };
+      area = { x: n(a.x), y: n(a.y), width: n(a.width), height: n(a.height), visible: !!a.visible, view: a.view === "calendar" ? "calendar" : "messages" };
+      if (area.view === "calendar" && area.visible) openCalendar();
       place();
     },
+    throughBrowser,
     askFirst,
-    setZoom: (z) => wc()?.setZoomFactor(z),
-    /** Another person: the old sign-in goes, the sign-in page comes. */
-    async switchAccount() {
+    setZoom(z) {
+      wc()?.setZoomFactor(z);
+      calendar?.view.webContents.setZoomFactor(z);
+    },
+    async signOut() {
       await signOut();
-      load();
+      set({ phase: "signin", reason: "", person: "", waiting: false });
     },
     /** The PC was unpaired: nothing of the shop's messages stays on it. */
     async forget() {
       await signOut();
       home = null;
-      set({ phase: "off", reason: "", denied: false });
+      set({ phase: "off", reason: "", person: "" });
     },
-    openDevTools: () => wc()?.openDevTools({ mode: "detach" }),
+    openDevTools: () => (area.view === "calendar" && calendar ? calendar.view.webContents : wc())?.openDevTools({ mode: "detach" }),
   };
 }
 

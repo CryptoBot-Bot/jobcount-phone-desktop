@@ -126,6 +126,11 @@ function insideScreen(b) {
 const messages = createMessages({
   getWindow: () => mainWindow,
   getConfig: loadConfig,
+  remember: (person) => {
+    const cfg = loadConfig();
+    cfg.messagesPerson = person;
+    saveConfig(cfg);
+  },
   tellShell: (event) => {
     if (event.type === "state" || event.type === "unread") showUnread(event.count ?? event.unread ?? 0);
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("messages:event", event);
@@ -340,7 +345,8 @@ handle("messages:start", () => { messages.start(); });
 handle("messages:area", (_evt, area) => messages.setArea(area || {}, mainWindow ? mainWindow.webContents.getZoomFactor() : 1));
 handle("messages:go", (_evt, hash) => messages.go(String(hash || "")));
 handle("messages:reload", () => messages.reload());
-handle("messages:switch-account", () => messages.switchAccount());
+handle("messages:sign-in", () => { messages.throughBrowser(); });
+handle("messages:sign-out", () => messages.signOut());
 handle("messages:badge", (_evt, { picture, words } = {}) => setBadge(picture, String(words || "")));
 
 // A customer wrote. Said in the corner of the screen unless their conversation
@@ -358,7 +364,7 @@ handle("messages:notice", (_evt, { title, body, hash, phone } = {}) => {
     createMainWindow();
     if (mainWindow.isMinimized()) mainWindow.restore();
     messages.go(String(hash || "#messages"));
-    mainWindow.webContents.send("messages:event", { type: "show" });
+    mainWindow.webContents.send("messages:event", { type: "show", view: "messages" });
   });
   _notice.show();
   return true;
@@ -1043,8 +1049,8 @@ function createMenu() {
     {
       label: "View",
       submenu: [
-        { label: "Reload Messages", accelerator: "CmdOrCtrl+R", click: reload },
-        { label: "Reload Messages", accelerator: "F5", visible: false, acceleratorWorksWhenHidden: true, click: reload },
+        { label: "Reload Messages or the calendar", accelerator: "CmdOrCtrl+R", click: reload },
+        { label: "Reload Messages or the calendar", accelerator: "F5", visible: false, acceleratorWorksWhenHidden: true, click: reload },
         { type: "separator" },
         { label: "Bigger", accelerator: "CmdOrCtrl+=", click: () => setZoom(zoom + 0.1) },
         { label: "Bigger", accelerator: "CmdOrCtrl+Plus", visible: false, acceleratorWorksWhenHidden: true, click: () => setZoom(zoom + 0.1) },

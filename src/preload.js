@@ -91,16 +91,17 @@ contextBridge.exposeInMainWorld("jobcountPhone", {
   installUpdateNow:  () => ipcRenderer.invoke("app:install-update-now"),
   getUpdateState:    () => ipcRenderer.invoke("app:get-update-state"),
 
-  // Messages: the shop's web Messages in a view of their own beside the phone
-  // (src/messages/controller.js). The window says where they go and which
-  // conversation to open; the controller says what state they are in, what is
-  // unread, and "call this customer".
+  // Messages and the calendar: the shop's web pages in views of their own beside
+  // the phone (src/messages/controller.js). The window says where they go, which
+  // of the two shows and which conversation to open; the controller says what
+  // state they are in, what is unread, and "call this customer".
   messages: {
     start:         () => ipcRenderer.invoke("messages:start"),
     area:          (area) => ipcRenderer.invoke("messages:area", area),
     go:            (hash) => ipcRenderer.invoke("messages:go", hash),
     reload:        () => ipcRenderer.invoke("messages:reload"),
-    switchAccount: () => ipcRenderer.invoke("messages:switch-account"),
+    signIn:        () => ipcRenderer.invoke("messages:sign-in"),
+    signOut:       () => ipcRenderer.invoke("messages:sign-out"),
     badge:         (badge) => ipcRenderer.invoke("messages:badge", badge),
     notice:        (notice) => ipcRenderer.invoke("messages:notice", notice),
     onEvent: (handler) => {

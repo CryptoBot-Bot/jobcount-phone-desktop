@@ -64,6 +64,7 @@
     <nav id="rail" aria-label="Tabs">
       <img class="rail-mark" src="../../assets/icon.svg" alt="">
       <button class="tab-btn" data-tab="messages"><span class="tab-pic"><i data-icon="chats"></i><b class="badge" id="badgeMessages" hidden></b></span><span>Messages</span></button>
+      <button class="tab-btn" data-tab="calendar"><span class="tab-pic"><i data-icon="calendar"></i></span><span>Calendar</span></button>
       <button class="tab-btn active" data-tab="keypad"><span class="tab-pic"><i data-icon="keypad"></i><b class="badge lines-badge" id="badgeLines" hidden></b></span><span>Keypad</span></button>
       <button class="tab-btn" data-tab="recents"><span class="tab-pic"><i data-icon="clock"></i></span><span>Recents</span></button>
       <button class="tab-btn" data-tab="contacts"><span class="tab-pic"><i data-icon="people"></i></span><span>Contacts</span></button>
@@ -225,6 +226,7 @@
 
           <h2>Messages</h2>
           <div class="set-row"><span id="settingsMessages">Not signed in</span><button id="btnMessagesAccount" class="btn soft small">Sign out</button></div>
+          <div class="hint">Signed in through the browser of this PC. Sign out of JobCount there, and Messages and the calendar close here too.</div>
           <label class="check"><input type="checkbox" id="checkNotices" checked><span>Show a notice in the corner of the screen when a customer writes</span></label>
           <label class="check"><input type="checkbox" id="checkAskFirst"><span>Ask "Send to …?" before a text goes out</span></label>
 
@@ -294,14 +296,21 @@
         <button id="callBarEnd" class="btn small hang">End</button>
       </div>
       <div id="messagesHere">
-        <div class="pane-head"><div class="head-title"><h1>Messages</h1></div></div>
+        <div class="pane-head"><div class="head-title"><h1 id="coverTitle">Messages</h1></div></div>
         <div class="stripe"></div>
         <div class="messages-cover">
-          <div id="messagesOpening"><span class="spinner"></span><p>Opening Messages…</p></div>
+          <div id="messagesOpening"><span class="spinner"></span><p id="messagesOpeningWords">Opening Messages…</p></div>
+          <div id="messagesSignIn" hidden>
+            <img class="mark" src="../../assets/icon.svg" alt="">
+            <h2>Sign in to JobCount in your browser</h2>
+            <p id="signInReason" class="cover-reason" hidden></p>
+            <p id="signInWords"></p>
+            <div class="cover-btns"><button id="btnSignIn" class="btn">Open the browser</button></div>
+          </div>
           <div id="messagesFailed" hidden>
-            <h2>Messages didn't open</h2>
+            <h2 id="messagesFailedTitle">Messages didn't open</h2>
             <p id="messagesReason"></p>
-            <div class="cover-btns"><button id="btnMessagesRetry" class="btn">Try again</button><button id="btnMessagesOther" class="btn soft">Another account</button></div>
+            <div class="cover-btns"><button id="btnMessagesRetry" class="btn">Try again</button></div>
           </div>
         </div>
       </div>

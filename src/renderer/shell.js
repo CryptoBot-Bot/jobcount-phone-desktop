@@ -1,10 +1,11 @@
 // src/renderer/shell.js
 //
-// What stands around the phone (app.js): which tab is open, Messages beside it, the bar of a live call when the
-// phone's half is put away, the unread count, the notice of a new text. The calls themselves are app.js alone.
+// What stands around the phone (app.js): which tab is open, Messages beside it, the calendar, the bar of a live call
+// when the phone's half is put away, the unread count, the notice of a new text. The calls themselves are app.js alone.
 //
-// The Messages page is not in this document: the main process lays it over #messagesHere (src/messages/controller.js).
-// This file tells it where that is, and shows words there while the page is on its way or did not open.
+// The pages of Messages and the calendar are not in this document: the main process lays them over #messagesHere
+// (src/messages/controller.js). This file tells it where that is and which of the two shows, and has words there while
+// a page is on its way, did not open, or nobody is signed in.
 //
 //   window.Shell      what app.js calls
 //   window.PhoneApp   what this file calls (set by app.js): show(tab), dial(number, name), toast(...), call()
@@ -14,12 +15,14 @@ window.Shell = (function () {
   const bridge = window.jobcountPhone?.messages;
   const $ = (id) => document.getElementById(id);
   const wide = window.matchMedia ? window.matchMedia("(min-width: 980px)") : { matches: true, addEventListener() {} };
-  const TITLES = { keypad: "Keypad", recents: "Recents", contacts: "Contacts", team: "Team", group: "Group", settings: "Settings", messages: "Messages" };
+  const TITLES = { keypad: "Keypad", recents: "Recents", contacts: "Contacts", team: "Team", group: "Group", settings: "Settings", messages: "Messages", calendar: "Calendar" };
+  const OVER = ["messages", "calendar"]; // the tabs that put the phone's half away
 
   let view = "keypad";
   let lastPhoneView = "keypad";
+  let beforeCalendar = "keypad";
   let started = false;
-  let messages = { phase: "off", unread: 0, thread: null };
+  let messages = { phase: "off", calendar: "off", unread: 0, thread: null };
   let call = { state: "idle" };
   let notices = true;
 
@@ -31,17 +34,19 @@ window.Shell = (function () {
     asked = requestAnimationFrame(() => {
       const r = $("messagesHere").getBoundingClientRect();
       const visible = !$("shell").hidden && r.width > 0 && r.height > 0;
-      bridge.area({ x: r.left, y: r.top, width: r.width, height: r.height, visible });
+      bridge.area({ x: r.left, y: r.top, width: r.width, height: r.height, visible, view: view === "calendar" ? "calendar" : "messages" });
     });
   }
 
   function viewChanged(name) {
+    if (name === "calendar" && view !== name) beforeCalendar = view;
     view = name;
-    if (name !== "messages") lastPhoneView = name;
+    if (!OVER.includes(name)) lastPhoneView = name;
     document.body.dataset.view = name;
     $("paneTitle").textContent = TITLES[name] || "";
     // The words about what happened stand in the half that is showing.
-    (name === "messages" ? $("messagesPane") : $("phonePane")).prepend($("toastStack"));
+    (OVER.includes(name) ? $("messagesPane") : $("phonePane")).prepend($("toastStack"));
+    drawMessages();
     drawBar();
     place();
   }
@@ -69,7 +74,13 @@ window.Shell = (function () {
   }
   function openMessages(target) {
     bridge?.go(hashOf(target));
-    if (!wide.matches) window.PhoneApp?.show("messages");
+    showPage("messages");
+  }
+  // Messages are beside the phone already in a wide window, unless the calendar stands there: then back to what stood
+  // before it.
+  function showPage(name) {
+    if (view === name || (name === "messages" && wide.matches && view !== "calendar")) return;
+    window.PhoneApp?.show(name === "messages" && wide.matches && beforeCalendar !== "settings" ? beforeCalendar : name);
   }
 
   // ── a customer wrote ──
@@ -115,7 +126,7 @@ window.Shell = (function () {
 
   // ── the bar of a live call, while the phone's half is away ──
   function drawBar() {
-    const on = call.state !== "idle" && view === "messages";
+    const on = call.state !== "idle" && OVER.includes(view);
     $("callBar").hidden = !on;
     if (!on) return;
     const ringing = call.state === "ringing";
@@ -135,16 +146,23 @@ window.Shell = (function () {
   }
 
   function drawMessages() {
-    const m = messages;
-    $("messagesOpening").hidden = m.phase === "failed";
-    $("messagesFailed").hidden = m.phase !== "failed";
-    if (m.phase === "failed") {
-      $("messagesReason").textContent = m.denied ? `${m.reason} Sign in with the account you open JobCount with at the shop.` : m.reason;
-      $("btnMessagesRetry").hidden = !!m.denied;
-      $("btnMessagesOther").className = m.denied ? "btn" : "btn soft";
-    }
-    $("settingsMessages").textContent = { ready: "Signed in", signin: "Not signed in", opening: "Opening…", failed: "Did not open" }[m.phase] || "Not signed in";
-    $("btnMessagesAccount").hidden = m.phase !== "ready" && !m.denied;
+    const m = messages, cal = view === "calendar";
+    const phase = m.phase === "ready" && cal ? m.calendar : m.phase;
+    $("coverTitle").textContent = cal ? "Calendar" : "Messages";
+    $("messagesOpening").hidden = phase === "failed" || phase === "signin";
+    $("messagesOpeningWords").textContent = cal ? "Opening the calendar…" : "Opening Messages…";
+    $("messagesFailed").hidden = phase !== "failed";
+    $("messagesFailedTitle").textContent = cal && m.phase === "ready" ? "The calendar didn't open" : "Messages didn't open";
+    $("messagesReason").textContent = (m.phase === "ready" ? m.calendarReason : m.reason) || "";
+    $("messagesSignIn").hidden = phase !== "signin";
+    $("signInReason").hidden = !m.reason;
+    $("signInReason").textContent = m.reason || "";
+    $("signInWords").textContent = m.waiting
+      ? "The browser is open. Sign in there as you always do; this window goes on by itself."
+      : "Messages and the calendar use the sign-in of the browser on this PC. If you are signed in to JobCount there, it takes one press.";
+    $("btnSignIn").textContent = m.waiting ? "Open it again" : "Open the browser";
+    $("settingsMessages").textContent = m.phase === "ready" ? (m.person ? `Signed in as ${m.person}` : "Signed in") : { opening: "Opening…", failed: "Did not open" }[m.phase] || "Not signed in";
+    $("btnMessagesAccount").hidden = m.phase !== "ready";
   }
 
   function wire() {
@@ -155,9 +173,9 @@ window.Shell = (function () {
     setInterval(() => { if (!$("callBar").hidden) drawBar(); }, 500);
 
     $("btnMessagesRetry").addEventListener("click", () => bridge?.reload());
-    $("btnMessagesOther").addEventListener("click", () => bridge?.switchAccount());
+    $("btnSignIn").addEventListener("click", () => bridge?.signIn());
     $("btnMessagesAccount").addEventListener("click", () => {
-      if (confirm("Sign out of Messages on this PC? Calls go on as before.")) bridge?.switchAccount();
+      if (confirm("Sign out of Messages and the calendar in this app? Calls go on as before, and the browser stays signed in.")) bridge?.signOut();
     });
     $("checkNotices").addEventListener("change", (e) => {
       notices = e.target.checked;
@@ -185,7 +203,7 @@ window.Shell = (function () {
       else if (e.type === "thread") messages.thread = e.thread;
       else if (e.type === "call") window.PhoneApp?.dial(e.phone, e.name);
       else if (e.type === "note") window.PhoneApp?.toast(e.text, e.kind, e.kind === "error" ? 5000 : 1500);
-      else if (e.type === "show" && !wide.matches) window.PhoneApp?.show("messages");
+      else if (e.type === "show") showPage(e.view);
     });
     $("checkAskFirst").addEventListener("change", (e) => window.jobcountPhone.savePrefs({ askFirst: e.target.checked }));
     window.jobcountPhone.getPrefs().then((p) => {

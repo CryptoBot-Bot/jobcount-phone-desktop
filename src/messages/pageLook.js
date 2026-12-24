@@ -55,6 +55,15 @@ ${A}.conv-row.unread .conv-when{color:${L.text}!important;font-weight:600}
 ${A}.conv-row .conv-preview{color:${L.muted}!important;font-size:14px!important}
 ${A}.conv-row.unread .conv-preview{color:${L.text}!important;font-weight:500}
 ${A}.conv-row .conv-unread-badge{background:${L.accent}!important;color:${L.onAccent}!important;min-width:22px!important;height:22px;line-height:22px;padding:0 7px!important;font-size:12px!important;font-weight:700!important;border-radius:4px!important}
+/* the name has its line to itself; where else they write, and who answers, stand under it as small signs */
+${A}.conv-row .conv-body{position:relative;display:grid;grid-template-columns:minmax(0,1fr) repeat(5,auto);column-gap:4px;align-items:center}
+${A}.conv-row :is(.conv-line1,.conv-line2){display:contents}
+${A}.conv-row .conv-name{grid-row:1;grid-column:1/-1;margin-right:72px!important}
+${A}.conv-row .conv-when{position:absolute;right:0;top:4px;margin:0!important}
+${A}.conv-row .conv-preview{grid-row:2;grid-column:1}
+${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill,.conv-unread-badge){grid-row:2;margin:0!important}
+${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill){display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0!important;border-radius:4px!important;font-size:0!important}
+${A}.conv-row :is(.conv-yelp-pill,.conv-ai-pill) .bi{font-size:12px!important;margin:0!important}
 ${A}#aiRobot .air-bot{border-radius:8px!important;box-shadow:0 8px 22px rgba(8,12,24,.28)!important}
 
 /* a conversation */
@@ -117,29 +126,29 @@ ${A}.chat-bubble{max-width:min(78%,560px)!important}
 @media (min-width:980px){${A}{--jc-list:340px}}
 `;
 
-// The sign-in page of the site, when nobody is signed in here: the same form, without the site around it.
-const SIGN_IN = `
+// The shop's calendar (jobcount views/mechanic-manager/bookings.ejs), without the site around it, under the same head
+// as the rest of the window. What is a colour of meaning there (confirmed, showed up, who booked) stays its own.
+const CALENDAR = `
 html:not(.jc-dressed){visibility:hidden}
-nav.navbar,.glass-navbar,.jc-footer,footer,#backToTop,.login-divider,.login-signup-link{display:none!important}
-body{background:${L.bg}!important;font-family:${font}!important;margin:0!important;padding:0!important;min-height:100vh;color:${L.text}!important}
-body>main.container{max-width:none!important;margin:0!important;padding:0!important}
-body::before{content:'Messages';display:block;box-sizing:border-box;height:${HEAD}px;font:700 40px/40px ${big};text-transform:uppercase;padding:27px 16px 0;border-bottom:5px solid;border-image:${L.stripe} 1;color:${L.text}}
-.login-shell{padding:34px 16px!important}
-.login-shell .col-md-6{flex:0 0 100%!important;max-width:420px!important}
-.login-card{background:${L.panel}!important;color:${L.text}!important;border:0!important;border-radius:6px!important;box-shadow:none!important;padding:24px!important;backdrop-filter:none!important}
-.login-card::before,.login-logo{display:none!important}
-.login-brand{text-align:left!important;margin-bottom:18px!important}
-.login-title{font:700 30px/32px ${big}!important;text-transform:uppercase;color:${L.text}!important;background:none!important;-webkit-text-fill-color:${L.text}!important;margin:0!important;letter-spacing:0!important}
-.login-sub{font:500 15px/21px ${font}!important;color:${L.muted}!important}
-/* our words on the sign-in itself; a page with a code from an email, or a new password, keeps its own */
-body:has(#username):has(#password) :is(.login-title,.login-sub){font-size:0!important}
-body:has(#username):has(#password) .login-title::after{content:'Sign in to Messages';font-size:30px}
-body:has(#username):has(#password) .login-sub::after{content:'Use the account you open JobCount with in the browser. Texts you send go out under your name.';font-size:15px}
-.login-card .form-label{color:${L.text}!important;font:600 14px/20px ${font}!important;text-transform:none!important;letter-spacing:0!important}
-.login-card .form-control{height:46px!important;background:#fff!important;color:${L.text}!important;border:2px solid ${L.rule}!important;border-radius:6px!important;box-shadow:none!important;font:500 16px/22px ${font}!important}
-.login-card .form-control:focus{border-color:${L.accent}!important}
-.login-forgot{color:${L.link}!important}
-.login-submit{width:100%;min-height:50px;border:0!important;border-radius:6px!important;background:${L.slab}!important;color:#fff!important;font:700 22px/26px ${big}!important;text-transform:uppercase;box-shadow:none!important}
+nav.navbar,.glass-navbar,.jc-footer,footer,#backToTop,.jc-back-top,.bk-topbar{display:none!important}
+html,body{background:${L.bg}!important;margin:0!important;padding:0!important}
+body,button,input,select,textarea{font-family:${font}!important;-webkit-font-smoothing:antialiased}
+body{color:${L.text}!important}
+body>main.container{max-width:none!important;width:auto!important;margin:0!important;padding:0!important}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#c9bfd4;border-radius:5px;border:2px solid ${L.bg}}
+::-webkit-scrollbar-track{background:transparent}
+.bk-page{max-width:none!important;margin:0!important;padding:0 16px 16px!important}
+.bk-page::before{content:'Calendar';display:block;box-sizing:border-box;height:${HEAD}px;margin:0 -16px 12px;font:700 40px/40px ${big};text-transform:uppercase;padding:27px 16px 0;border-bottom:5px solid;border-image:${L.stripe} 1;color:${L.text}}
+.bk-tabs{display:inline-flex!important;gap:0!important;margin:0 0 10px!important;padding:0!important;border:2px solid ${L.rule}!important;border-radius:6px!important;overflow:hidden;background:${L.panel}!important;box-shadow:none!important}
+.bk-tab{height:38px;padding:0 18px!important;border:0!important;border-radius:0!important;background:transparent!important;color:${L.text}!important;font:700 18px/1 ${big}!important;text-transform:uppercase;box-shadow:none!important}
+.bk-tab.is-active{background:${L.ink}!important;color:#fff!important}
+.bk-monthbar .month-label{font:700 27px/32px ${big}!important;color:${L.text}!important}
+.bk-nav-btn,.bk-today-btn{border-radius:6px!important}
+.bk-new-btn{border:0!important;border-radius:6px!important;background:${L.slab}!important;color:#fff!important;font:700 18px/1 ${big}!important;text-transform:uppercase;box-shadow:none!important}
+.bk-monthbar,.bk-grid,.bk-modal{border-radius:6px!important}
+/* a month in one look: the weeks share the height of the window */
+.bk-cell{min-height:max(74px,calc((100vh - 326px)/6))!important}
 `;
 
 // Puts a sheet into the page as soon as there is a document to put it into, and keeps it last.
@@ -149,12 +158,11 @@ var s=document.getElementById(id);if(!s){s=document.createElement('style');s.id=
 if(!put()){var o=new MutationObserver(function(){if(put())o.disconnect()});o.observe(document,{childList:true})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',put)})();`;
 
-// The sign-in page is shown when it is dressed, not while the site's own look flies by. "You must be signed in" in red
-// is the site's word to somebody who followed a link; here they only opened the app.
-const DRESSED = `(function(){function done(){document.querySelectorAll('.alert').forEach(function(a){if(/^\\s*You must be signed in/.test(a.textContent))a.remove()});document.documentElement.classList.add('jc-dressed')}
+// The calendar is shown when it is dressed, not while the site's own look flies by.
+const DRESSED = `(function(){function done(){document.documentElement.classList.add('jc-dressed')}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',done);else done();setTimeout(done,4000)})();`;
 
 module.exports = {
   messagesLook: put(LOAD + MESSAGES, "jc-app-look"),
-  signInLook: put(LOAD + SIGN_IN, "jc-app-look") + DRESSED,
+  calendarLook: put(LOAD + CALENDAR, "jc-app-look") + DRESSED,
 };
