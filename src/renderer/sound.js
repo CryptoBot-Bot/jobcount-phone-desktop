@@ -17,7 +17,10 @@
 
 window.Sound = (function () {
   const $ = (id) => document.getElementById(id);
-  const TONES = [["marimba", "Marimba"], ["crystal", "Crystal"], ["harp", "Harp"], ["evening", "Evening piano"], ["desk", "Desk phone"]];
+  const TONES = [
+    ["desk", "Desk phone"], ["marimba", "Marimba"], ["soviet", "Soviet telephone"], ["rotary", "Old rotary phone"], ["korobeiniki", "Korobeiniki (Tetris)"], ["birch", "Birch tree"],
+    ["shchedryk", "Shchedryk"], ["elise", "Für Elise"], ["mobile", "First mobile"], ["crystal", "Crystal"], ["harp", "Harp"], ["evening", "Evening piano"],
+  ];
   const BEFORE = { "classic-bell": "desk", "old-phone": "desk", "urgent-pulse": "desk", "magic-chime": "crystal" }; // the rings up to 1.1.0
   const VOICE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const MIC = { min: 0.2, max: 3 };
