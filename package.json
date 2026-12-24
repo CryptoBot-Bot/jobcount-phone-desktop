@@ -1,6 +1,6 @@
 {
   "name": "jobcount-phone-desktop",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "JobCount on the desk: the shop's phone and its Messages in one window.",
   "main": "src/main.js",
   "author": "JobCount",
