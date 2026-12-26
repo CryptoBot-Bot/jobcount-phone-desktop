@@ -213,8 +213,20 @@ const PARTS = {
       // The same chat with the site's own rule for it taken out: the app holds the typing box by itself.
       const held = await m.run("(() => { for (const c of document.styleSheets) { let r; try { r = c.cssRules } catch { continue } for (let i = r.length - 1; i >= 0; i--) if (/jc-phone-app:not\\(.jc-phone-hand\\).*border-top/.test(r[i].selectorText || '')) c.deleteRule(i) } const l = document.getElementById('smsMessageList'), d = document.createElement('div'); d.style.cssText = 'flex:0 0 auto;height:9000px'; l.append(d); const box = innerHeight - document.getElementById('smsInput').getBoundingClientRect().bottom; d.remove(); return box })()");
       ok(held >= 0, "a long chat with a line of buttons over the typing box: the box stays in the window", String(held));
+      // AI polish and "Write it for me" in a long chat: a strip was left of them (owner, 2026-12-26). The assistant's answer is played.
+      await m.run("(() => { const l = document.getElementById('smsMessageList'), d = document.createElement('div'); d.id = 'longChat'; d.style.cssText = 'flex:0 0 auto;height:9000px'; l.append(d); const f = window.fetch; window.fetch = function (u) { return /polish-text/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ ok: true, polished: 'The polished words. '.repeat(18).trim() }), { headers: { 'Content-Type': 'application/json' } })) : f.apply(this, arguments) }; setComposerText('the words as typed '.repeat(18).trim()); document.getElementById('btnSmsPolish').click() })()");
+      await m.until("/polished words/.test(document.getElementById('voicePolishPolished').textContent)", "the polished words");
+      const two = await m.run("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), o = document.querySelector('.voice-polish-options'); return { words: r('#voicePolishPolished').height, seen: o.clientHeight, whole: o.scrollHeight, use: innerHeight - r('#voicePolishUsePolished').bottom, raw: innerHeight - r('#voicePolishUseRaw').bottom } })()");
+      ok(two.words > 40 && two.seen >= Math.min(two.whole - 1, 180) && two.use >= 0 && two.raw >= 0, "AI polish in a long chat: both versions can be read, their buttons are in sight", JSON.stringify(two));
+      await m.run("document.getElementById('voicePolishUsePolished').click()");
+      ok(await m.run("/^The polished words/.test(document.getElementById('smsInput').value) && document.getElementById('smsInput').clientHeight > 40 && !document.getElementById('voicePolishPreview').offsetParent"), "Use polished: the words are in the typing box, the panel is gone");
+      await m.run("setComposerText(''); document.getElementById('btnSmsAiWrite').click()");
+      const told = await m.run("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), w = document.getElementById('aiWritePanel'); return { box: r('#aiWriteSaid').height, cut: w.scrollHeight - w.clientHeight, go: r('#smsInput').top - r('#aiWriteGo').bottom, foot: innerHeight - r('#smsInput').bottom } })()");
+      ok(told.box >= 80 && told.cut <= 1 && told.go >= 0 && told.foot >= 0, "Write it for me in a long chat: whole, with room to write", JSON.stringify(told));
+      await m.run("document.getElementById('aiWriteClose').click(); document.getElementById('longChat').remove(); setComposerText('Once more.'); document.getElementById('btnSmsPolish').click()");
       await p.run('Shell.openMessages({ phone: "+19195550144" })');
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "back to Walter");
+      ok(!(await m.run("!!document.getElementById('voicePolishPreview').offsetParent")), "another conversation: the versions written for the one before are not offered");
 
       await m.run("document.getElementById('smsInput').value = 'Half a sentence'");
       await p.run("jobcountPhone.installUpdateNow({ view: 'recents' })"); // nothing is downloaded: it only writes down where we are
