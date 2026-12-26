@@ -228,6 +228,15 @@ const PARTS = {
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "back to Walter");
       ok(!(await m.run("!!document.getElementById('voicePolishPreview').offsetParent")), "another conversation: the versions written for the one before are not offered");
 
+      // The site has a newer page: the app takes it by itself, on the same conversation, but never over words being typed.
+      await m.run("(() => { const f = window.fetch, n = Date.now; window.fetch = function (u) { return /page-version/.test(String(u)) ? Promise.resolve(new Response('{\"ok\":true,\"version\":\"newer\"}')) : f.apply(this, arguments) }; Date.now = () => n() + 4e5; window.__oldPage = true; document.getElementById('smsInput').value = 'Being typed' })()");
+      await m.run("JCPhoneApp.freshen()");
+      await wait(600);
+      ok(await m.run("window.__oldPage === true && document.getElementById('smsInput').value === 'Being typed'"), "a newer page on the site: not while something is typed");
+      await m.run("document.getElementById('smsInput').value = ''; JCPhoneApp.freshen(); 0").catch(() => {});
+      await m.until("!window.__oldPage && window.JCPhoneApp && document.getElementById('smsHeaderName').textContent.includes('Walter') && document.querySelector('.conv-row')", "the page loaded again", 15000);
+      ok(true, "…then it is taken by itself, and the conversation stays open");
+
       await m.run("document.getElementById('smsInput').value = 'Half a sentence'");
       await p.run("jobcountPhone.installUpdateNow({ view: 'recents' })"); // nothing is downloaded: it only writes down where we are
       const left = JSON.parse(fs.readFileSync(path.join(app.data, "phone-config.json"), "utf8")).resume || {};
@@ -380,7 +389,7 @@ const PARTS = {
       await p.run('Shell.openMessages({ phone: "+19195550111" })');
       await p.until('document.body.dataset.view === "messages"', "the Messages tab");
       const m = await app.messages();
-      await m.until("innerWidth < 500 && document.visibilityState === 'visible' && document.getElementById('smsHeaderName').textContent.includes('Maria')", "her chat over the small window");
+      await m.until("innerWidth < 500 && document.visibilityState === 'visible' && document.getElementById('smsHeaderName').textContent.includes('Maria')", "her chat over the small window", 20000); // ten apps start at once: its page may still be loading
       ok(await m.run("(() => { const r = document.querySelector('.fleet-win[data-channel=sms]').getBoundingClientRect(); return r.left <= 0 && r.width >= innerWidth - 1 })()"), "a conversation takes the whole small window");
       await p.run('__preview.ring({ from: "+19195550122" })');
       ok((await p.run(seen("callBarAnswer"))) && (await p.run('document.getElementById("callBar").scrollWidth <= innerWidth')), "a call rings in a bar over it, both buttons in reach");
