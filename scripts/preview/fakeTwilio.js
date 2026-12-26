@@ -48,7 +48,12 @@ function inPage() {
     destroy() { this.state = "destroyed"; this.emit("unregistered"); }
     async connect({ params }) {
       const call = new Call("outgoing", { CallSid: sid(), To: params.To }, params);
-      setTimeout(() => call.open && call.emit("accept", call), 1600);
+      setTimeout(() => {
+        if (!call.open) return;
+        call.emit("accept", call);
+        // A customer: the demo shop goes on as Twilio does (their phone rings, they pick up, the notice), and tells the app.
+        if (!/^client:|^queue:/.test(params.To)) window.jobcountPhone.getConfig().then((c) => fetch(`${c.serverUrl}/__sandbox/customer-call?from=${c.deviceId}&to=${encodeURIComponent(params.To)}&sid=${call.parameters.CallSid}${window.__preview.untold ? "&told=0" : ""}`, { method: "POST", mode: "no-cors" })).catch(() => {});
+      }, 1600);
       return call;
     }
   }

@@ -135,7 +135,7 @@ window.Shell = (function () {
     $("callBar").hidden = !on;
     if (!on) return;
     const ringing = call.state === "ringing";
-    $("callBarState").textContent = ringing ? "Incoming" : call.state === "dialing" ? "Calling" : "On the line";
+    $("callBarState").textContent = ringing ? "Incoming" : call.state === "dialing" ? $("callLabel").textContent : "On the line";
     $("callBarName").textContent = $("callTitle").textContent;
     $("callBarTime").textContent = call.state === "in-call" ? $("callTimer").textContent : "";
     $("callBarAnswer").hidden = $("callBarDecline").hidden = !ringing;

@@ -78,7 +78,15 @@ const PARTS = {
       await p.run(press("btnDial"));
       await p.until(`${state} === "dialing"`, "calling");
       ok((await p.run(`${last}.parameters.To`)) === "9195550111", "Call dials the digits alone");
+      const plays = (n) => `Sound.nowPlaying() === ${JSON.stringify(n)}`, label = text("callLabel");
+      ok((await p.run(label)) === "Connecting" && (await p.until(plays("connecting"), "the connecting sound", 1000)), "at once it says Connecting, and is heard");
+      await p.until(`${label} === "Ringing"`, "ringing");
+      ok((await p.run(plays(""))) && (await p.run('document.getElementById("callTimer").hidden && document.getElementById("btnHold").disabled')), "their phone rings: our sound gives way to the ringing, no clock yet, nothing to hold");
+      await p.until(`${label} === "They picked up"`, "picked up");
+      ok((await p.until(plays("notice"), "the notice", 2000)) && /hearing/.test(await p.run(text("callMeta"))), "they picked up: we hear the notice they hear, and read so");
+      const t0 = Date.now();
       await p.until(`${state} === "in-call"`, "answered");
+      ok(Date.now() - t0 > 2000 && (await p.run(plays(""))) && /^0?0:0[01]$/.test(await p.run(text("callTimer"))), "the notice over: on the line, and the clock starts", `${Date.now() - t0} ms, ${await p.run(text("callTimer"))}`);
       await p.run(press("btnHangup"));
       ok((await p.run('document.getElementById("dialInput").value')) === "", "after the call the keypad is empty");
       await p.run(press("btnDial"));
@@ -99,6 +107,14 @@ const PARTS = {
       await m.run("ReactNativeWebView.postMessage(JSON.stringify({ type: 'call', phone: 'client:device_1' })); ReactNativeWebView.postMessage(JSON.stringify({ type: 'open', url: 'tel:queue:1' }))");
       await wait(300);
       ok((await p.run("__preview.calls.length")) === 5, "a page can't make the phone dial anything but a phone number");
+
+      await p.run('PhoneApp.dial("+19195550111"); document.getElementById("btnHangup").click()');
+      await wait(400);
+      ok((await p.run(state)) === "idle" && (await p.run("Sound.nowPlaying()")) === "" && (await p.run(`${last}.done.includes("disconnect")`)), "Hang up before Twilio took the call: silence, and nobody is called");
+      await p.run('__preview.untold = true; PhoneApp.dial("+19195550111")');
+      await p.until(`${state} === "in-call"`, "an older server", 20000);
+      ok((await p.run("Sound.nowPlaying()")) === "", "a server that tells nothing: the call still gets to On the line, and our sound stops");
+      await p.run(press("btnHangup"));
       ok(!p.errors.length, "no errors in the phone's page", p.errors.slice(0, 3).join("\n        "));
     } finally { await app.stop(); }
   },

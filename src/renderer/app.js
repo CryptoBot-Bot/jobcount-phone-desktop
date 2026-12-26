@@ -304,7 +304,7 @@
         if (btnGroup) enable(btnGroup, false);
         break;
       case "dialing":
-        callLabel.textContent = "Dialing";
+        callLabel.textContent = payload?.label || "Dialing";
         callTitle.textContent = payload?.to || "";
         callMeta.textContent = payload?.meta || "";
         callTimer.hidden = true;
@@ -1070,6 +1070,9 @@ ${bar}\n`
         };
       });
 
+      // A call we make: their phone rings, they picked up.
+      presenceSocket.on("call:out", onCallOut);
+
       // A customer wrote: a notice in the corner of the screen (shell.js).
       presenceSocket.on("sms:inbound", (payload) => {
         window.Shell?.textIn(payload, (raw) => ({ name: lookupContactName(raw), phone: formatPhone(raw) }));
@@ -1204,6 +1207,7 @@ ${bar}\n`
   });
   btnHangup.addEventListener("click", () => {
     if (activeCall) activeCall.disconnect();
+    else if (_out) callOff(_out); // before Twilio took the call
   });
   btnMute.addEventListener("click", () => {
     if (!activeCall) return;
@@ -1230,7 +1234,7 @@ ${bar}\n`
     // The spaces and brackets are for the eye; the server gets the digits.
     const raw = /[a-z]/i.test(typed) ? String(typed).trim() : String(typed).replace(/[\s().-]/g, "");
     if (!raw) return;
-    if (activeCall) { toast("You are on a call already.", "warn"); return; }
+    if (activeCall || _out) { toast("You are on a call already.", "warn"); return; }
     if (!device) { toast("The phone is not connected yet.", "error"); return; }
     _lastDialed = raw;
 
@@ -1244,51 +1248,113 @@ ${bar}\n`
     const known = name || lookupContactName(raw);
     const dialDisplay = known || formatPhone(raw) || raw;
     const numberLine = known ? formatPhone(raw) : "";
+    const out = (_out = { call: null, who: dialDisplay, meta: numberLine, step: "", told: false });
     try {
       callHero.classList.remove("transfer-in", "shop-forwarded", "intercom");
-      activeCall = await device.connect({ params });
-      activeDirection = "outgoing";
-      setCallState("dialing", { to: dialDisplay, meta: numberLine });
+      // Seen and heard at once: Twilio takes a second or two before anything rings.
+      window.Sound.connecting();
+      setCallState("dialing", { to: dialDisplay, meta: numberLine, label: "Connecting" });
       setDialed("");
+      const call = await device.connect({ params });
+      if (_out !== out) { call.disconnect(); return; } // Hang up was pressed meanwhile
+      activeCall = out.call = call;
+      activeDirection = "outgoing";
 
-      activeCall.on("accept", async () => {
-        setCallState("in-call", { caller: dialDisplay, meta: numberLine });
+      // Twilio takes OUR side at once: "accept" is not the pick-up. This phone is busy from here on.
+      activeCall.on("accept", () => {
         reportBusyState(true);
-        // For outgoing calls, currentCustomerCallSid needs to point at
-        // the *child* call (the called party's leg), not our own parent
-        // SDK leg. Poll the server briefly to find it — Twilio usually
-        // has the child registered within 1-2 seconds of accept. Once
-        // we have it, setCallState re-renders and Hold/Transfer/Group
-        // become enabled.
-        const parentSid = activeCall?.parameters?.CallSid;
-        if (!parentSid) return;
-        for (let attempt = 0; attempt < 6 && activeCall; attempt++) {
-          try {
-            const data = await apiFetch(
-              `/phone-device/calls/${encodeURIComponent(parentSid)}/child`
-            );
-            if (data?.childCallSid) {
-              currentCustomerCallSid = data.childCallSid;
-              // The same call, now with a leg to hold or transfer: its clock goes on.
-              setCallState("in-call", { caller: dialDisplay, meta: numberLine, keepClock: true });
-              console.log("[outgoing] child call found:", data.childCallSid);
-              return;
-            }
-          } catch (e) {
-            console.warn("[outgoing] child lookup failed:", e.message);
-          }
-          // Back off: 500ms, 800ms, 1.2s, 1.7s, 2.3s, 3.0s
-          await new Promise((r) => setTimeout(r, 500 + attempt * 500));
-        }
+        findTheirLeg(out);
       });
+      activeCall.on("error", (e) => console.warn("[outgoing]", e?.message || e));
       activeCall.on("disconnect", onCallDisconnect);
       activeCall.on("cancel", onCallDisconnect);
       activeCall.on("reject", onCallDisconnect);
     } catch (e) {
+      if (_out !== out) return;
+      _out = null;
+      window.Sound.callEnded();
       activeCall = null;
       _callPeer = "";
       setCallState("idle");
       callMeta.textContent = `The call didn't start. ${e.message || "Try again."}`;
+    }
+  }
+
+  // ─── A call we make, until the two sides talk ──────────────────
+  //
+  // Connecting → Ringing → They picked up (they hear the recording notice, and so do we) → On the line, and the clock.
+  // The server says each step by the socket ("call:out", jobcount services/twilio/outgoingNews.js); asking for their leg
+  // (GET …/child) says ringing and picked up too, for an older server or a socket that is down.
+  let _out = null;
+
+  function callOff(out) {
+    if (_out !== out) return;
+    _out = null;
+    _callPeer = "";
+    window.Sound.callEnded();
+    setCallState("idle");
+  }
+  function outStep(out, step, words = {}) {
+    out.step = step;
+    setCallState("dialing", { to: out.who, meta: words.meta || out.meta, label: words.label });
+  }
+  function theyRing(out) {
+    if (_out !== out || out.step) return;
+    window.Sound.ownSoundsOff(); // Twilio's own ringing is heard from here
+    outStep(out, "ringing", { label: "Ringing" });
+  }
+  function talk(out) {
+    if (_out !== out) return;
+    _out = null;
+    window.Sound.ownSoundsOff();
+    setCallState("in-call", { caller: out.who, meta: out.meta });
+  }
+  async function onCallOut(p) {
+    const out = _out, sid = out?.call?.parameters?.CallSid;
+    if (!out?.call || (sid && p?.callSid !== sid)) return;
+    out.told = true;
+    if (p.step === "ringing") {
+      window.Sound.fetchNotice(p.clip);
+      theyRing(out);
+    } else if (p.step === "answered") talk(out);
+    else if (p.step === "notice" && out.step !== "notice") {
+      outStep(out, "notice", { label: "They picked up", meta: "They are hearing that the call is recorded" });
+      await window.Sound.notice(p.clip, Math.min(15000, Number(p.ms) || 3500));
+      talk(out);
+    }
+  }
+  // Their leg: what Hold, Transfer and Group act on, as soon as the two sides talk.
+  async function findTheirLeg(out) {
+    const call = out.call, parentSid = call.parameters?.CallSid;
+    let blind = 0;
+    for (let i = 0; activeCall === call; i++) {
+      let theirs = null;
+      try {
+        if (parentSid) theirs = await apiFetch(`/phone-device/calls/${encodeURIComponent(parentSid)}/child`);
+      } catch (e) {
+        console.warn("[outgoing] child lookup failed:", e.message);
+      }
+      if (activeCall !== call) return;
+      if (theirs?.childCallSid) {
+        currentCustomerCallSid = theirs.childCallSid;
+        blind = 0;
+        if (theirs.status === "ringing") theyRing(out);
+        if (theirs.status === "in-progress" && out.step !== "notice") {
+          // A server that tells the steps is about to say what they hear.
+          if (out.told) await new Promise((r) => setTimeout(r, 1500));
+          if (out.step !== "notice") talk(out);
+        }
+      } else if (++blind >= (out.told ? 40 : 6)) talk(out); // nobody can say: never "Ringing" over a live talk
+      if (activeCall !== call) return;
+      if (_out !== out) {
+        if (currentCustomerCallSid) {
+          // The same call, now with a leg to hold or transfer: its clock goes on.
+          setCallState("in-call", { caller: out.who, meta: out.meta, keepClock: true });
+          return;
+        }
+        if (blind >= 12) return;
+      }
+      await new Promise((r) => setTimeout(r, Math.min(1500, 500 + i * 250)));
     }
   }
 
@@ -1399,6 +1465,7 @@ ${bar}\n`
 
   function onCallDisconnect() {
     activeCall = null;
+    _out = null;
     window.Sound.callEnded();
     activeDirection = null;
     currentCustomerCallSid = null;
@@ -2630,6 +2697,7 @@ ${bar}\n`
 
     _callPeer = "";
     try {
+      window.Sound.connecting();
       activeCall = await device.connect({ params });
       activeDirection = "outgoing";
       setCallState("dialing", { to: peer.label || "Device" });
@@ -2639,6 +2707,7 @@ ${bar}\n`
       callMeta.textContent = "Intercom";
 
       activeCall.on("accept", () => {
+        window.Sound.ownSoundsOff();
         setCallState("in-call", { caller: peer.label || "Device" });
         reportBusyState(true);
       });
@@ -2647,6 +2716,7 @@ ${bar}\n`
       activeCall.on("reject",     onCallDisconnect);
     } catch (e) {
       console.warn("[team] intercom dial failed:", e.message);
+      window.Sound.callEnded();
       activeCall = null;
       setCallState("idle");
       callMeta.textContent = `Couldn't reach ${peer.label || "the device"}: ${e.message}`;

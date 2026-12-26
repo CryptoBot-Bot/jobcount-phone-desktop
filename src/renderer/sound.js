@@ -9,6 +9,9 @@
 //                    Chromium evens out quiet and loud speakers (autoGainControl) and takes away echo and noise.
 //   the customer     Twilio plays them through <audio> players it makes itself and shows nowhere; each is caught when it
 //                    starts to play, and gets the slider's loudness.
+//   a call we make   from the press to the first ringing: assets/connecting.wav (his pick, 2026-12-26), so that the phone
+//                    never seems stuck. When they pick up, they hear the shop's recording notice and Twilio still gives us
+//                    ringing: the customer's players are silenced for its length and we play the same clip.
 //   the ring         a file of the app (assets/ringtones, scripts/draw-ringtones.js) in a player of our own. It must sound
 //                    whatever happens: a speaker that is gone means the one Windows uses.
 //
@@ -142,18 +145,66 @@ window.Sound = (function () {
   HTMLAudioElement.prototype.play = function () {
     if (!ours.has(this)) {
       theirs.add(this);
-      this.volume = prefs.speakerVolume;
+      this.volume = theirVolume();
     }
     return play.call(this);
   };
+  let aside = false; // the notice is playing: Twilio's ringing under it is not heard
+  const theirVolume = () => (aside ? 0 : prefs.speakerVolume);
   function setVoice(v) {
     prefs.speakerVolume = within(v, 0, 1, 1);
     for (const p of theirs) {
       if (p.srcObject?.getTracks().every((t) => t.readyState === "ended")) theirs.delete(p); // a call that is over
-      else p.volume = prefs.speakerVolume;
+      else p.volume = theirVolume();
     }
+    for (const p of [dialling, clip]) p.volume = prefs.speakerVolume;
   }
   const player = () => { const p = new Audio(); ours.add(p); return p; };
+
+  // ── a call we make ──
+  const dialling = player(), clip = player();
+  dialling.preload = "auto";
+  dialling.src = "../../assets/connecting.wav";
+  let making = 0; // one number per sound asked for: a player that was slow to start is not heard after its time
+  function connecting() {
+    const mine = ++making;
+    dialling.currentTime = 0;
+    dialling.volume = prefs.speakerVolume;
+    sendTo(dialling, "speaker").then(() => mine === making && dialling.play()).catch((e) => console.warn("[sound] connecting:", e.message));
+  }
+  function ownSoundsOff() {
+    making++;
+    dialling.pause();
+    clip.pause();
+    aside = false;
+    setVoice(prefs.speakerVolume);
+  }
+  const fetchNotice = (url) => { if (url && clip.src !== url) { clip.preload = "auto"; clip.src = url; } };
+  /** They picked up and hear the notice: we hear it too. Comes back when it is over (`ms`, when there is no clip to play). */
+  async function notice(url, ms) {
+    ownSoundsOff();
+    const mine = making, till = Date.now() + ms;
+    try {
+      if (!url) throw new Error("no recording of it yet");
+      fetchNotice(url);
+      clip.currentTime = 0;
+      clip.volume = prefs.speakerVolume;
+      await sendTo(clip, "speaker");
+      if (mine !== making) return;
+      aside = true;
+      setVoice(prefs.speakerVolume);
+      await soon(clip.play(), 1500);
+      const left = Math.max(300, ms - clip.currentTime * 1000);
+      await Promise.race([new Promise((r) => clip.addEventListener("ended", r, { once: true })), new Promise((r) => setTimeout(r, left + 400))]);
+    } catch (e) {
+      if (mine !== making) return;
+      console.warn("[sound] the notice:", e.message); // the ringing goes on, and the screen says what is happening
+      ownSoundsOff();
+      await new Promise((r) => setTimeout(r, Math.max(0, till - Date.now())));
+      return;
+    }
+    if (mine === making) ownSoundsOff();
+  }
 
   // ── the ring ──
   const bell = player();
@@ -402,8 +453,14 @@ window.Sound = (function () {
       ring().catch((e) => console.error("[sound] ring:", e.message));
     },
     stopRing,
+    connecting,
+    ownSoundsOff,
+    fetchNotice,
+    notice,
+    nowPlaying: () => (!dialling.paused ? "connecting" : !clip.paused ? "notice" : ""), // npm run check
     /** The call is over: a microphone borrowed for it is let go. */
     callEnded() {
+      ownSoundsOff();
       if (!chosen("mic")) useMic();
     },
     /** Settings are open: the microphone's bar moves. */
