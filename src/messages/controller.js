@@ -412,7 +412,9 @@ function createMessages({ getWindow, getConfig, remember, keep, tellShell }) {
     switch (m.type) {
       case "ready":
         set({ phase: "ready", reason: "" });
+        // The page may load itself again (a newer one on the site): a conversation asked for in that moment is asked for again.
         if (wanted) go(wanted);
+        else if (Date.now() - sent.at < 5000) go(sent.hash);
         break;
       case "unread":
         state.unread = Math.max(0, Math.min(9999, Number(m.count) || 0));
@@ -459,6 +461,7 @@ function createMessages({ getWindow, getConfig, remember, keep, tellShell }) {
     }
   });
 
+  let sent = { hash: "", at: 0 }; // the last conversation the page was asked to open
   function go(hash) {
     if (!CONVERSATION.test(hash)) return;
     if (state.phase !== "ready") {
@@ -467,6 +470,7 @@ function createMessages({ getWindow, getConfig, remember, keep, tellShell }) {
       return;
     }
     wanted = "";
+    sent = { hash, at: Date.now() };
     run(`window.JCPhoneApp&&window.JCPhoneApp.go(${JSON.stringify(hash)})`);
   }
 

@@ -236,6 +236,14 @@ const PARTS = {
       await m.run("document.getElementById('smsInput').value = ''; JCPhoneApp.freshen(); 0").catch(() => {});
       await m.until("!window.__oldPage && window.JCPhoneApp && document.getElementById('smsHeaderName').textContent.includes('Walter') && document.querySelector('.conv-row')", "the page loaded again", 15000);
       ok(true, "…then it is taken by itself, and the conversation stays open");
+      await wait(5200);
+      await m.run("window.JCPhoneApp.go = () => {}; window.__oldPage = true; 0"); // the page is on its way out: it hears nothing
+      await p.run('Shell.openMessages({ phone: "+19195550122" })');
+      await m.run("location.reload()").catch(() => {});
+      await m.until("!window.__oldPage && document.getElementById('smsHeaderName').textContent.includes('Devon')", "Devon's chat after the page loaded again", 15000);
+      ok(true, "a conversation asked for while the page loads again opens after it");
+      await p.run('Shell.openMessages({ phone: "+19195550144" })');
+      await m.until("document.getElementById('smsHeaderName').textContent.includes('Walter')", "Walter again");
 
       await m.run("document.getElementById('smsInput').value = 'Half a sentence'");
       await p.run("jobcountPhone.installUpdateNow({ view: 'recents' })"); // nothing is downloaded: it only writes down where we are
