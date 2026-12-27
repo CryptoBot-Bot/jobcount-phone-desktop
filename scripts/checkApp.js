@@ -320,6 +320,23 @@ const PARTS = {
       await p.until('document.body.dataset.view === "calendar"', "the calendar from the chat");
       await c.until("document.visibilityState === 'visible'", "in front");
       ok(!app.said(/\[opened\] \S*bookings/), "the calendar button in a chat opens it in the app, not in the browser");
+      // The cards of 2026-12-27: what stands on a booking and under a name in the list, and their small windows. (A demo
+      // shop started before them has none: stop it, and the check starts a new one.)
+      if (await c.run("fetch(location.pathname.replace(/bookings$/, 'messages/jobs.json')).then((r) => r.ok)")) {
+        const box = "(() => { const b = document.querySelector('.ba'); if (!b || b.querySelector('.ba-wait')) return null; const r = b.getBoundingClientRect(); return { inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, words: b.innerText } })()";
+        await c.run("document.querySelector('.bc [data-bk-act=status]').click()");
+        const onCard = await c.until(box, "the small window of a card");
+        ok(onCard.inside && /Cancel booking/.test(onCard.words), "a card of the calendar: its small window opens whole", JSON.stringify(onCard));
+        await c.run("JcBookAct.close()");
+        await p.run('Shell.openMessages({ phone: "+19195550133" })');
+        await m.until("document.querySelector('.conv-jobs a.is-q') && document.querySelector('.conv-jobs [data-bk-act=status]')", "the booking and the quote under the names", 15000);
+        const wide = await m.run("[...document.querySelectorAll('.conv-row')].filter((r) => r.querySelector('.conv-jobs') && r.scrollWidth > r.clientWidth).length");
+        ok(wide === 0, "the list: the booking, the quote and the work order stand under the name, inside the row");
+        const before = await m.run("document.getElementById('smsHeaderName').textContent");
+        await m.run("document.querySelector('.conv-jobs a.is-q').click()");
+        await wait(600);
+        ok(app.said(/\[opened\] \S*quick-estimate/) && before === (await m.run("document.getElementById('smsHeaderName').textContent")), "a quote pressed there opens in the browser, the open chat stays");
+      }
       ok(!p.errors.length && !c.errors.length, "no errors in either page", [...p.errors, ...c.errors].slice(0, 3).join("\n        "));
     } finally { await app.stop(); }
   },
