@@ -120,7 +120,7 @@ const PARTS = {
   },
 
   async messages(port) {
-    const app = await launch({ port });
+    const app = await launch({ port, args: ["--use-fake-device-for-media-stream"] });
     const p = app.phone;
     try {
       await p.until(online, "online", 15000);
@@ -128,6 +128,8 @@ const PARTS = {
       const m = await app.messages();
       await m.until("document.querySelectorAll('.conv-row').length >= 4", "the list of chats");
       ok(await m.run("typeof window.jobcountPhone === 'undefined' && typeof window.require === 'undefined' && Object.keys(window.ReactNativeWebView).join() === 'postMessage'"), "the page has one function of the app, and nothing else");
+      const camera = await m.run("navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => { const k = s.getTracks().map((t) => t.kind).sort().join(); s.getTracks().forEach((t) => t.stop()); return k }, (e) => e.name)");
+      ok(camera === "audio,video", "a video for a customer: the shop's page may use the camera with the microphone (Chromium's pretended ones here)", camera);
       ok((await m.run("getComputedStyle(document.querySelector('.conv-row .conv-name')).fontFamily")).includes("Barlow Condensed"), "the page wears the app's look");
       const unread = () => p.run(`+(${text("badgePhone")} || 0)`);
       await p.until(`${text("badgePhone")} !== "" && ${seen("badgePhone")}`, "the unread count");
@@ -225,7 +227,8 @@ const PARTS = {
       await p.run('Shell.openMessages({ phone: "+19195550166" })');
       await m.until("document.getElementById('smsHeaderName').textContent.includes('Alexander') && !!document.querySelector('.jcp-pills:not([hidden])')", "a regular's chat");
       const foot = await m.run("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { bar: innerHeight - r('.jcp-pills').top, box: innerHeight - r('#smsInput').bottom, list: r('#smsMessageList').height, name: r('.conv-row.is-active .conv-name').width } })()");
-      ok(foot.bar < 140 && foot.box >= 0 && foot.list > 300 && foot.name > 100, "31 cars, closed channels, a person answering: one line over the typing box, the chat keeps its room", JSON.stringify(foot));
+      // 140 up to 2026-12-27; since then "Translate to / Send in English" has a line of its own there (jobcount b66df08e)
+      ok(foot.bar < 190 && foot.box >= 0 && foot.list > 300 && foot.name > 100, "31 cars, closed channels, a person answering: one line over the typing box, the chat keeps its room", JSON.stringify(foot));
       // The same chat with the site's own rule for it taken out: the app holds the typing box by itself.
       const held = await m.run("(() => { for (const c of document.styleSheets) { let r; try { r = c.cssRules } catch { continue } for (let i = r.length - 1; i >= 0; i--) if (/jc-phone-app:not\\(.jc-phone-hand\\).*border-top/.test(r[i].selectorText || '')) c.deleteRule(i) } const l = document.getElementById('smsMessageList'), d = document.createElement('div'); d.style.cssText = 'flex:0 0 auto;height:9000px'; l.append(d); const box = innerHeight - document.getElementById('smsInput').getBoundingClientRect().bottom; d.remove(); return box })()");
       ok(held >= 0, "a long chat with a line of buttons over the typing box: the box stays in the window", String(held));

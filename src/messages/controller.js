@@ -209,10 +209,10 @@ function createMessages({ getWindow, getConfig, remember, keep, tellShell }) {
 
   function makeView() {
     const ses = profile();
-    // The microphone (a text said aloud), the clipboard, a video at full size: for the shop's own server only.
+    // The microphone (a text said aloud), the camera (a video for a customer, 2026-12-27; the page turns it on when its
+    // button is pressed), the clipboard, a video at full size: for the shop's own server only.
     ses.setPermissionRequestHandler((contents, permission, done, details) => {
-      const sound = permission === "media" && !(details.mediaTypes || []).includes("video");
-      done(onServer(details.requestingUrl || contents.getURL()) && (sound || permission === "clipboard-sanitized-write" || permission === "fullscreen"));
+      done(onServer(details.requestingUrl || contents.getURL()) && ["media", "clipboard-sanitized-write", "fullscreen"].includes(permission));
     });
     // A development tunnel (ngrok's free plan) shows a warning page of its own first; this header skips it.
     ses.webRequest.onBeforeSendHeaders({ urls: ["https://*.ngrok-free.dev/*", "https://*.ngrok-free.app/*", "https://*.ngrok.io/*"] }, (d, done) =>
