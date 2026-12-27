@@ -340,6 +340,21 @@ const PARTS = {
         await wait(600);
         ok(app.said(/\[opened\] \S*quick-estimate/) && before === (await m.run("document.getElementById('smsHeaderName').textContent")), "a quote pressed there opens in the browser, the open chat stays");
       }
+      // Left open overnight (Dmytro, 2026-12-27: it stayed on yesterday until the app was started again): the page's clock
+      // goes 40 days forward, and the calendar follows at the next look. A booking left open goes first, a chat may stay.
+      await p.run('PhoneApp.show("calendar")');
+      await c.run("document.querySelector('[data-convo-embed]').click()");
+      await c.until("document.querySelector('.cx-chat:not([hidden])')", "a chat over the calendar");
+      await c.run("document.getElementById('bkModalBackdrop').dispatchEvent(new MouseEvent('click'))");
+      const on = await c.run(`(() => {
+        const R = Date, off = 40 * 864e5;
+        window.Date = class extends R { constructor(...a) { a.length ? super(...a) : super(R.now() + off); } static now() { return R.now() + off; } };
+        window.dispatchEvent(new Event("focus"));
+        const d = new Date();
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      })()`);
+      await c.until(`document.querySelector('.bk-cell.is-today:not(.is-other-month)')?.dataset.day === "${on}"`, "the calendar on the new day");
+      ok(true, "left open into another day, the calendar moves to it by itself");
       ok(!p.errors.length && !c.errors.length, "no errors in either page", [...p.errors, ...c.errors].slice(0, 3).join("\n        "));
     } finally { await app.stop(); }
   },
